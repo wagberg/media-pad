@@ -1,0 +1,272 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media pad settings</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e3e1dc;
+    --accent: #2f6f4f; --accent-ink: #ffffff; --warn: #a23b2a; --chip: #eef3ef;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --card: #201f1d; --ink: #ecebe7; --muted: #a09e98; --line: #34332f;
+      --accent: #6fbf94; --accent-ink: #10221a; --warn: #e07a66; --chip: #24302a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
+  }
+  main { max-width: 760px; margin: 0 auto; padding: 24px 16px 48px; }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; letter-spacing: -0.01em; }
+  h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  p.lead { margin: 0 0 20px; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  button {
+    font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+    border-radius: 8px; padding: 8px 14px; cursor: pointer; min-height: 40px;
+  }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  button.danger { color: var(--warn); border-color: var(--warn); }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .status { display: flex; gap: 8px; flex-wrap: wrap; margin-top: 12px; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 4px 12px; font-size: .9rem; }
+  .tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+  .tabs button[aria-selected="true"] { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); }
+  table { width: 100%; border-collapse: collapse; }
+  th, td { text-align: left; padding: 8px 6px; border-top: 1px solid var(--line); vertical-align: middle; }
+  th { font-weight: 500; color: var(--muted); font-size: .9rem; width: 34%; }
+  select, input[type="number"] {
+    font: inherit; color: var(--ink); background: var(--card); border: 1px solid var(--line);
+    border-radius: 8px; padding: 6px 8px; min-height: 40px; width: 100%;
+  }
+  .test { width: auto; min-height: 36px; padding: 4px 10px; font-size: .85rem; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; }
+  @media (max-width: 560px) { .grid { grid-template-columns: 1fr; } }
+  label.field { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color: var(--muted); }
+  label.check { display: flex; gap: 8px; align-items: center; }
+  input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .note { color: var(--muted); font-size: .9rem; margin: 8px 0 0; }
+  #msg { min-height: 1.4em; margin: 10px 0 0; font-size: .9rem; }
+  #msg.err { color: var(--warn); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Media pad settings</h1>
+  <p class="lead">Change what the pad's keys and knob do. Changes are saved on the pad right away.</p>
+
+  <section class="card">
+    <div class="row">
+      <button class="primary" id="connect">Connect pad</button>
+      <button id="disconnect" hidden>Disconnect</button>
+    </div>
+    <div class="status" id="status" hidden>
+      <span class="chip" id="st-fw"></span>
+      <span class="chip" id="st-profile"></span>
+      <span class="chip" id="st-playing"></span>
+    </div>
+    <p id="msg"></p>
+    <p class="note" id="nousb" hidden>This browser has no WebUSB. Use Chrome (on Android or a computer).</p>
+  </section>
+
+  <div id="ui" hidden>
+    <section class="card">
+      <h2>Keys and knob</h2>
+      <div class="tabs" role="tablist" id="tabs"></div>
+      <table><tbody id="map"></tbody></table>
+      <p class="note">A key with a long-press action fires its short action on release instead of on press.
+        Hold the knob to switch profile.</p>
+    </section>
+
+    <section class="card">
+      <h2>Timing and lights</h2>
+      <div class="grid">
+        <label class="field">Long press (ms)
+          <input type="number" id="long" min="100" max="2550" step="50"></label>
+        <label class="field">Knob hold to switch profile (s, 0 = off)
+          <input type="number" id="switch" min="0" max="25" step="0.5"></label>
+        <label class="field">LED resting glow <input type="range" id="glow" min="0" max="127"></label>
+        <label class="field">LED flash on press <input type="range" id="flash" min="0" max="127"></label>
+      </div>
+      <p><label class="check"><input type="checkbox" id="nextplays">
+        Next counts as "playing" (Spotify starts playing on Next)</label></p>
+    </section>
+
+    <section class="card">
+      <h2>Pad</h2>
+      <div class="row">
+        <button id="toggleplaying">Set playing / paused</button>
+        <button id="defaults">Restore defaults</button>
+        <button class="danger" id="boot">Enter bootloader</button>
+      </div>
+      <p class="note">The bootloader is for firmware updates. The pad leaves it when replugged.</p>
+    </section>
+  </div>
+</main>
+
+<script>
+const VID = 0x046d, PID = 0xc532;
+const REQ = { INFO: 1, GET: 2, SET: 3, SAVE: 4, DEFAULTS: 5, ACTION: 6, BOOT: 7, PLAYING: 8 };
+const ACTIONS = ['Nothing', 'Play', 'Pause', 'Play or Pause (remembered)', 'Play/Pause toggle (slow on Android)',
+  'Next', 'Previous', 'Stop', 'Mute', 'Volume up', 'Volume down'];
+const SLOTS = [['Key 1', 0], ['Key 1 held', 1], ['Key 2', 2], ['Key 2 held', 3], ['Key 3', 4], ['Key 3 held', 5],
+  ['Knob push', 6], ['Knob turn right', 7], ['Knob turn left', 8]];
+const OFF = { profile: 2, long: 3, sw: 4, glow: 5, flash: 6, flags: 7, map: 8 };
+
+let dev = null, info = null, cfg = null, shownProfile = 0, saveTimer = null;
+const $ = id => document.getElementById(id);
+
+function say(text, err) { $('msg').textContent = text || ''; $('msg').className = err ? 'err' : ''; }
+
+async function ctrlIn(req, len) {
+  const r = await dev.controlTransferIn({ requestType: 'vendor', recipient: 'interface', request: req, value: 0, index: 0 }, len);
+  if (r.status !== 'ok') throw new Error('request ' + req + ': ' + r.status);
+  return new Uint8Array(r.data.buffer);
+}
+async function ctrlOut(req, value) {
+  const r = await dev.controlTransferOut({ requestType: 'vendor', recipient: 'interface', request: req, value: value || 0, index: 0 });
+  if (r.status !== 'ok') throw new Error('request ' + req + ': ' + r.status);
+}
+
+async function open(d) {
+  dev = d;
+  await dev.open();
+  if (!dev.configuration) await dev.selectConfiguration(1);
+  await dev.claimInterface(0);
+  await refresh();
+  $('connect').hidden = true; $('disconnect').hidden = false;
+  $('ui').hidden = false; $('status').hidden = false;
+  say('Connected.');
+}
+
+async function refresh() {
+  const i = await ctrlIn(REQ.INFO, 8);
+  info = { proto: i[0], fw: i[1], playing: i[2], profile: i[3], len: i[4], profiles: i[5], slots: i[6], actions: i[7] };
+  cfg = Array.from(await ctrlIn(REQ.GET, info.len));
+  render();
+}
+
+function mapIndex(p, slot) { return OFF.map + p * info.slots + slot; }
+
+function render() {
+  $('st-fw').textContent = 'Firmware ' + info.fw;
+  $('st-profile').textContent = 'Active: profile ' + (cfg[OFF.profile] + 1);
+  $('st-playing').textContent = info.playing ? 'Thinks: playing' : 'Thinks: paused';
+
+  const tabs = $('tabs'); tabs.textContent = '';
+  for (let p = 0; p < info.profiles; p++) {
+    const b = document.createElement('button');
+    b.setAttribute('role', 'tab');
+    b.setAttribute('aria-selected', String(p === shownProfile));
+    b.textContent = 'Profile ' + (p + 1) + (p === cfg[OFF.profile] ? ' (active)' : '');
+    b.onclick = () => { shownProfile = p; render(); };
+    tabs.appendChild(b);
+  }
+  if (shownProfile !== cfg[OFF.profile]) {
+    const b = document.createElement('button');
+    b.textContent = 'Make active';
+    b.onclick = () => setByte(OFF.profile, shownProfile);
+    tabs.appendChild(b);
+  }
+
+  const body = $('map'); body.textContent = '';
+  for (const [label, slot] of SLOTS) {
+    const tr = document.createElement('tr');
+    const th = document.createElement('th'); th.textContent = label; tr.appendChild(th);
+    const td = document.createElement('td');
+    const sel = document.createElement('select');
+    ACTIONS.slice(0, info.actions).forEach((name, a) => sel.add(new Option(name, a)));
+    const at = mapIndex(shownProfile, slot);
+    sel.value = cfg[at];
+    sel.onchange = () => setByte(at, Number(sel.value));
+    td.appendChild(sel); tr.appendChild(td);
+    const tt = document.createElement('td');
+    const test = document.createElement('button');
+    test.className = 'test'; test.textContent = 'Test';
+    test.onclick = () => run(async () => { await ctrlOut(REQ.ACTION, cfg[at]); await refreshInfo(); });
+    tt.appendChild(test); tr.appendChild(tt);
+    body.appendChild(tr);
+  }
+
+  $('long').value = cfg[OFF.long] * 10;
+  $('switch').value = cfg[OFF.sw] / 10;
+  $('glow').value = cfg[OFF.glow];
+  $('flash').value = cfg[OFF.flash];
+  $('nextplays').checked = !!(cfg[OFF.flags] & 1);
+}
+
+async function refreshInfo() {
+  const i = await ctrlIn(REQ.INFO, 8);
+  info.playing = i[2];
+  render();
+}
+
+async function run(fn) {
+  try { await fn(); } catch (e) { say(e.message, true); }
+}
+
+function setByte(offset, value) {
+  return run(async () => {
+    await ctrlOut(REQ.SET, (offset << 8) | (value & 0xff));
+    cfg[offset] = value;
+    render();
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(() => run(async () => { await ctrlOut(REQ.SAVE); say('Saved on the pad.'); }), 400);
+  });
+}
+
+function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+$('long').onchange = e => setByte(OFF.long, clamp(Math.round(e.target.value / 10), 10, 255));
+$('switch').onchange = e => setByte(OFF.sw, clamp(Math.round(e.target.value * 10), 0, 255));
+$('glow').onchange = e => setByte(OFF.glow, Number(e.target.value));
+$('flash').onchange = e => setByte(OFF.flash, Number(e.target.value));
+$('nextplays').onchange = e => setByte(OFF.flags, (cfg[OFF.flags] & ~1) | (e.target.checked ? 1 : 0));
+
+$('toggleplaying').onclick = () => run(async () => { await ctrlOut(REQ.PLAYING, info.playing ? 0 : 1); await refreshInfo(); });
+$('defaults').onclick = () => run(async () => {
+  if (!confirm('Restore all settings to the defaults?')) return;
+  await ctrlOut(REQ.DEFAULTS);
+  await new Promise(r => setTimeout(r, 300));
+  await refresh();
+  say('Defaults restored.');
+});
+$('boot').onclick = () => run(async () => {
+  if (!confirm('Put the pad in bootloader mode? Its keys stop working until it is flashed or replugged.')) return;
+  await ctrlOut(REQ.BOOT);
+  say('Pad is in bootloader mode.');
+});
+
+$('connect').onclick = () => run(async () => {
+  const d = await navigator.usb.requestDevice({ filters: [{ vendorId: VID, productId: PID }] });
+  await open(d);
+});
+$('disconnect').onclick = () => run(async () => { await dev.close(); gone(); });
+
+function gone() {
+  dev = null;
+  $('connect').hidden = false; $('disconnect').hidden = true;
+  $('ui').hidden = true; $('status').hidden = true;
+}
+
+if (!('usb' in navigator)) {
+  $('connect').disabled = true; $('nousb').hidden = false;
+} else {
+  navigator.usb.addEventListener('disconnect', e => { if (e.device === dev) { gone(); say('Pad unplugged.'); } });
+  navigator.usb.addEventListener('connect', e => {
+    if (!dev && e.device.vendorId === VID && e.device.productId === PID) run(() => open(e.device));
+  });
+  navigator.usb.getDevices().then(list => {
+    const d = list.find(x => x.vendorId === VID && x.productId === PID);
+    if (d) run(() => open(d));
+  });
+}
+</script>
+</body>
+</html>
