@@ -1,0 +1,13 @@
+# SDCC build output
+firmware/*.asm
+firmware/*.lst
+firmware/*.rel
+firmware/*.rst
+firmware/*.sym
+firmware/*.ihx
+firmware/*.lk
+firmware/*.map
+firmware/*.mem
+firmware/*.adb
+firmware/*.hex
+firmware/*.bin

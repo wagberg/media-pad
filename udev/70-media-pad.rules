@@ -1,0 +1,8 @@
+# Media pad: lets your user account reach the pad without root.
+# Install: sudo cp 70-media-pad.rules /etc/udev/rules.d/ && sudo udevadm control --reload
+# then replug the pad.
+
+# CH552 bootloader (flashing, also from the web page)
+SUBSYSTEM=="usb", ATTR{idVendor}=="4348", ATTR{idProduct}=="55e0", TAG+="uaccess"
+# The pad on this firmware (settings page over WebUSB)
+SUBSYSTEM=="usb", ATTR{manufacturer}=="MediaPad", TAG+="uaccess"

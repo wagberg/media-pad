@@ -59,13 +59,20 @@
   .note { color: var(--muted); font-size: .9rem; margin: 8px 0 0; }
   #msg { min-height: 1.4em; margin: 10px 0 0; font-size: .9rem; }
   #msg.err { color: var(--warn); }
+  progress { width: 100%; height: 10px; accent-color: var(--accent); margin-top: 12px; }
+  #fwlog { min-height: 1.4em; margin: 8px 0 0; font-size: .9rem; }
+  #fwlog.err { color: var(--warn); }
+  details { margin-top: 12px; color: var(--muted); font-size: .9rem; }
+  details summary { cursor: pointer; color: var(--ink); }
+  details p, details li { margin: 6px 0; }
+  details code { font-size: .85rem; }
   [hidden] { display: none !important; }
 </style>
 </head>
 <body>
 <main>
   <h1>Media pad settings</h1>
-  <p class="lead">Change what the pad's keys and knob do. Changes are saved on the pad right away.</p>
+  <p class="lead">Change what the pad's keys and knob do, and update its firmware. Changes are saved on the pad right away.</p>
 
   <section class="card">
     <div class="row">
@@ -123,9 +130,41 @@
       <p class="note">The bootloader is for firmware updates. The pad leaves it when replugged.</p>
     </section>
   </div>
+
+  <section class="card" id="fwcard">
+    <h2>Firmware</h2>
+    <p id="fwinfo">Checking the firmware on this site ...</p>
+    <div class="row">
+      <button class="primary" id="fwupdate" hidden>Update firmware</button>
+      <button id="fwboot">Flash a pad in bootloader mode</button>
+      <button class="primary" id="fwpick" hidden>Select the bootloader</button>
+    </div>
+    <progress id="fwprog" max="1" value="0" hidden></progress>
+    <p id="fwlog"></p>
+    <details>
+      <summary>Before flashing</summary>
+      <ul>
+        <li><strong>A pad with its factory firmware:</strong> the factory firmware cannot be backed up
+          or restored, so this is a one-way step. To get the pad into bootloader mode, open it and
+          connect pin 3 (P1.5) to pin 14 (GND) of the CH552G chip while plugging it in.</li>
+        <li><strong>A pad on this firmware:</strong> "Update firmware" does it all. Or hold Key 1
+          while plugging in, or hold Key 1 + Key 3 for 5 s (all lights turn white).</li>
+        <li>In bootloader mode the pad shows up as USB <code>4348:55e0</code>.</li>
+        <li><strong>Windows:</strong> the bootloader needs the WinUSB driver once. With the pad in
+          bootloader mode, start <a href="https://zadig.akeo.ie/">Zadig</a>, choose Options → List All
+          Devices, pick the device with USB ID <code>4348 55E0</code>, select WinUSB and press Install.</li>
+        <li><strong>Linux:</strong> install the udev rules from the
+          <a href="https://github.com/wagberg/media-pad">repository</a> so the browser may use the pad.</li>
+        <li>If flashing stops halfway, flash again: the bootloader is in read-only memory and
+          cannot be damaged. If the pad no longer starts, use the P1.5-to-GND method above.</li>
+      </ul>
+    </details>
+  </section>
 </main>
 
-<script>
+<script type="module">
+import { BOOTLOADER, flashFirmware } from './ch55x.js';
+
 const VID = 0x046d, PID = 0xc532;
 const REQ = { INFO: 1, GET: 2, SET: 3, SAVE: 4, DEFAULTS: 5, ACTION: 6, BOOT: 7, PLAYING: 8 };
 const ACTIONS = ['Nothing', 'Play', 'Pause', 'Play or Pause (remembered)', 'Play/Pause toggle (slow on Android)',
@@ -135,6 +174,8 @@ const SLOTS = [['Key 1', 0], ['Key 1 held', 1], ['Key 2', 2], ['Key 2 held', 3],
 const OFF = { profile: 2, long: 3, sw: 4, glow: 5, flash: 6, flags: 7, map: 8 };
 
 let dev = null, info = null, cfg = null, shownProfile = 0, saveTimer = null;
+let site = null;          // { version, file } of the firmware this site ships
+let flashing = false;     // a firmware update is under way
 const $ = id => document.getElementById(id);
 
 function say(text, err) { $('msg').textContent = text || ''; $('msg').className = err ? 'err' : ''; }
@@ -175,6 +216,7 @@ const hex2 = v => v.toString(16).padStart(2, '0');
 
 function render() {
   $('st-fw').textContent = 'Firmware ' + info.fw;
+  renderFirmware();
   $('st-profile').textContent = 'Active: profile ' + (cfg[OFF.profile] + 1);
   $('st-playing').textContent = info.playing ? 'Thinks: playing' : 'Thinks: paused';
 
@@ -290,14 +332,119 @@ function gone() {
   dev = null;
   $('connect').hidden = false; $('disconnect').hidden = true;
   $('ui').hidden = true; $('status').hidden = true;
+  renderFirmware();
 }
 
+// ---- Firmware update ---------------------------------------------------------------
+
+function fwSay(text, err) { $('fwlog').textContent = text || ''; $('fwlog').className = err ? 'err' : ''; }
+
+function renderFirmware() {
+  if (!site) return;
+  let text = 'This site has firmware ' + site.version + '.';
+  if (dev && info) {
+    text += info.fw < site.version ? ' Your pad has firmware ' + info.fw + ': an update is available.'
+          : ' Your pad has firmware ' + info.fw + '.';
+    $('fwupdate').textContent = info.fw < site.version ? 'Update firmware' : 'Reinstall firmware';
+  }
+  $('fwinfo').textContent = text;
+  $('fwupdate').hidden = !dev || flashing;
+  $('fwboot').disabled = flashing || !('usb' in navigator);
+}
+
+async function loadSiteFirmware() {
+  try {
+    const m = await (await fetch('firmware/manifest.json', { cache: 'no-store' })).json();
+    site = { version: m.version, file: m.file };
+  } catch (e) {
+    $('fwinfo').textContent = 'Could not load the firmware list from this site.';
+    $('fwboot').disabled = true;
+    return;
+  }
+  renderFirmware();
+}
+
+async function fetchFirmware() {
+  const r = await fetch('firmware/' + site.file, { cache: 'no-store' });
+  if (!r.ok) throw new Error('Could not download the firmware (' + r.status + ')');
+  return new Uint8Array(await r.arrayBuffer());
+}
+
+let fwData = null;            // firmware bytes waiting for the bootloader
+let waitingForBoot = null;    // resolves with the bootloader device when it shows up
+
+async function flashBootloader(bootDev) {
+  $('fwpick').hidden = true;
+  $('fwprog').hidden = false; $('fwprog').value = 0;
+  try {
+    await flashFirmware(bootDev, fwData, { log: t => fwSay(t), progress: f => { $('fwprog').value = f; } });
+    fwSay('Firmware ' + site.version + ' installed. The pad restarts and reconnects here.');
+  } catch (e) {
+    fwSay('Flashing failed: ' + e.message + '. The pad stays in bootloader mode; try again.', true);
+  } finally {
+    flashing = false; fwData = null;
+    renderFirmware();
+  }
+}
+
+// Ask the browser for the bootloader (needs a click), then flash.
+async function pickBootloader() {
+  let d;
+  try {
+    d = await navigator.usb.requestDevice({ filters: [BOOTLOADER] });
+  } catch (e) {
+    fwSay('No bootloader selected. Is the pad in bootloader mode? See "Before flashing".', true);
+    flashing = false; renderFirmware();
+    return;
+  }
+  await flashBootloader(d);
+}
+
+function findBootloader(list) {
+  return list.find(x => x.vendorId === BOOTLOADER.vendorId && x.productId === BOOTLOADER.productId);
+}
+
+$('fwboot').onclick = async () => {
+  if (!confirm('Flash firmware ' + site.version + ' to a pad in bootloader mode?\n\n' +
+               'A pad with its factory firmware cannot be changed back.')) return;
+  flashing = true; renderFirmware(); fwSay('Downloading the firmware ...');
+  try { fwData = await fetchFirmware(); } catch (e) { fwSay(e.message, true); flashing = false; renderFirmware(); return; }
+  fwSay('Select the pad\'s bootloader (USB 4348:55e0) in the browser\'s list.');
+  await pickBootloader();
+};
+
+$('fwupdate').onclick = () => run(async () => {
+  if (!confirm('Install firmware ' + site.version + ' on the pad? Its settings are kept.')) return;
+  flashing = true; renderFirmware(); fwSay('Downloading the firmware ...');
+  try { fwData = await fetchFirmware(); } catch (e) { fwSay(e.message, true); flashing = false; renderFirmware(); return; }
+
+  // The bootloader appears as a new USB device. If the browser already allows it,
+  // carry on by itself; otherwise the user has to pick it (a click is required).
+  const appeared = new Promise(resolve => { waitingForBoot = resolve; });
+  fwSay('Restarting the pad in bootloader mode ...');
+  await ctrlOut(REQ.BOOT);
+  const old = dev;
+  gone();
+  try { await old.close(); } catch (e) { /* already gone */ }
+
+  const known = findBootloader(await navigator.usb.getDevices());
+  const bootDev = known || await Promise.race([appeared, new Promise(r => setTimeout(() => r(null), 4000))]);
+  waitingForBoot = null;
+  if (bootDev) { await flashBootloader(bootDev); return; }
+  fwSay('The pad is in bootloader mode. Press "Select the bootloader" and pick it (USB 4348:55e0).');
+  $('fwpick').hidden = false;
+});
+
+$('fwpick').onclick = () => pickBootloader();
+
+loadSiteFirmware();
 if (!('usb' in navigator)) {
   $('connect').disabled = true; $('nousb').hidden = false;
 } else {
-  navigator.usb.addEventListener('disconnect', e => { if (e.device === dev) { gone(); say('Pad unplugged.'); } });
+  navigator.usb.addEventListener('disconnect', e => { if (e.device === dev) { gone(); say(flashing ? '' : 'Pad unplugged.'); } });
   navigator.usb.addEventListener('connect', e => {
     if (!dev && e.device.vendorId === VID && e.device.productId === PID) run(() => open(e.device));
+    if (waitingForBoot && findBootloader([e.device])) waitingForBoot(e.device);
   });
   navigator.usb.getDevices().then(list => {
     const d = list.find(x => x.vendorId === VID && x.productId === PID);
