@@ -73,7 +73,7 @@
       <button class="primary" id="connect" disabled>Start player</button>
       <label class="inline"><input type="checkbox" id="keeper" checked> Keep media session on this page (silent audio)</label>
       <label class="inline"><input type="checkbox" id="sdkSession"> Let the SDK handle media keys</label>
-      <label class="inline"><input type="checkbox" id="autoArm" checked> After Pause, arm the next clip</label>
+      <label class="inline"><input type="checkbox" id="autoArm"> After Pause, arm the next clip (audible on Android)</label>
       <label class="inline"><input type="checkbox" id="reclaim"> Restart silent audio after Spotify starts (Firefox: makes Spotify stutter)</label>
     </div>
     <div class="row" style="margin-top:8px">
@@ -332,6 +332,7 @@ async function setVol(v) {
   volume = Math.min(1, Math.max(0, v));
   await player.setVolume(volume);
   $('volState').textContent = `Volume ${Math.round(volume * 100)}%`;
+  log(`volume set ${volume.toFixed(2)}, player reports ${(await player.getVolume()).toFixed(2)}`);
 }
 
 // Spotify may relink a track to another version: then current_track.uri differs and
@@ -359,18 +360,34 @@ async function arm(i) {
   arming = i;
   try {
     await step(g, 'mute', player.setVolume(0));
+    log(`muted, player reports volume ${(await player.getVolume()).toFixed(2)}`);
     await step(g, 'play', api('PUT', `/me/player/play?device_id=${deviceId}`, {uris: [c.uri], position_ms: c.cueMs}));
     await step(g, 'wait for playing', waitState(s => !s.paused && !s.loading && isClip(s, c)));
-    await step(g, 'pause', player.pause());
-    await step(g, 'wait for paused', waitState(s => s.paused));
+    await step(g, 'pause', pauseHard());
     await step(g, 'seek', player.seek(c.cueMs));
     armed = i; cur = i;
     renderClips();
     log(`armed clip ${i + 1} in ${Math.round(performance.now() - t0)} ms`);
+  } catch (e) {
+    // Never unmute a clip that is still running: stop it first.
+    await pauseHard().catch(err => log('could not stop the muted clip: ' + err.message, 'err'));
+    throw e;
   } finally {
     arming = -1;
     await player.setVolume(volume);
   }
+}
+
+// Right after a track starts, the SDK can ignore pause() (seen on Android Chrome).
+// Retry, then fall back to the Web API.
+async function pauseHard() {
+  for (let i = 0; i < 5; i++) {
+    await player.pause();
+    try { await waitState(s => s.paused, 600); if (i) log(`pause took ${i + 1} tries`); return; } catch {}
+  }
+  log('SDK pause ignored, pausing through the Web API', 'err');
+  await api('PUT', `/me/player/pause?device_id=${deviceId}`);
+  await waitState(s => s.paused, 3000);
 }
 
 // --- actions -------------------------------------------------------------------
@@ -477,7 +494,7 @@ document.addEventListener('visibilitychange', () => { log('page ' + document.vis
 
 handleRedirect();
 wakeLock();
-const VERSION = 6;  // bump on every change, to spot a cached page in the log
+const VERSION = 7;  // bump on every change, to spot a cached page in the log
 log(`Page version ${VERSION} loaded. Redirect URI: ${REDIRECT}`);
 </script>
 </body>
