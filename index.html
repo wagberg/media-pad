@@ -50,6 +50,12 @@
   label.field { display: flex; flex-direction: column; gap: 4px; font-size: .9rem; color: var(--muted); }
   label.check { display: flex; gap: 8px; align-items: center; }
   input[type="range"] { width: 100%; accent-color: var(--accent); }
+  .colors { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 12px; }
+  .colors label.field { flex-direction: row; align-items: center; gap: 8px; color: var(--ink); }
+  input[type="color"] {
+    width: 56px; height: 40px; padding: 2px; border: 1px solid var(--line); border-radius: 8px;
+    background: var(--card); cursor: pointer;
+  }
   .note { color: var(--muted); font-size: .9rem; margin: 8px 0 0; }
   #msg { min-height: 1.4em; margin: 10px 0 0; font-size: .9rem; }
   #msg.err { color: var(--warn); }
@@ -94,6 +100,15 @@
         <label class="field">LED resting glow <input type="range" id="glow" min="0" max="127"></label>
         <label class="field">LED flash on press <input type="range" id="flash" min="0" max="127"></label>
       </div>
+      <div id="colorbox">
+        <div class="colors">
+          <label class="field"><input type="color" id="color0"> Key 1</label>
+          <label class="field"><input type="color" id="color1"> Key 2</label>
+          <label class="field"><input type="color" id="color2"> Key 3</label>
+        </div>
+        <p class="note">The key flashes in its new colour. Glow and flash set how bright the colour is.</p>
+      </div>
+      <p class="note" id="nocolor" hidden>Key colours need firmware 4 or newer.</p>
       <p><label class="check"><input type="checkbox" id="nextplays">
         Next counts as "playing" (Spotify starts playing on Next)</label></p>
     </section>
@@ -153,6 +168,10 @@ async function refresh() {
 }
 
 function mapIndex(p, slot) { return OFF.map + p * info.slots + slot; }
+// Key colours {R, G, B} x 3 follow the map (firmware 4+).
+function colorOffset() { return OFF.map + info.profiles * info.slots; }
+function hasColors() { return info.len >= colorOffset() + 9; }
+const hex2 = v => v.toString(16).padStart(2, '0');
 
 function render() {
   $('st-fw').textContent = 'Firmware ' + info.fw;
@@ -199,6 +218,14 @@ function render() {
   $('glow').value = cfg[OFF.glow];
   $('flash').value = cfg[OFF.flash];
   $('nextplays').checked = !!(cfg[OFF.flags] & 1);
+
+  $('colorbox').hidden = !hasColors(); $('nocolor').hidden = hasColors();
+  if (hasColors()) {
+    for (let k = 0; k < 3; k++) {
+      const at = colorOffset() + k * 3;
+      $('color' + k).value = '#' + hex2(cfg[at]) + hex2(cfg[at + 1]) + hex2(cfg[at + 2]);
+    }
+  }
 }
 
 async function refreshInfo() {
@@ -211,10 +238,14 @@ async function run(fn) {
   try { await fn(); } catch (e) { say(e.message, true); }
 }
 
-function setByte(offset, value) {
+function setByte(offset, value) { return setBytes(offset, [value]); }
+
+function setBytes(offset, values) {
   return run(async () => {
-    await ctrlOut(REQ.SET, (offset << 8) | (value & 0xff));
-    cfg[offset] = value;
+    for (let i = 0; i < values.length; i++) {
+      await ctrlOut(REQ.SET, ((offset + i) << 8) | (values[i] & 0xff));
+      cfg[offset + i] = values[i];
+    }
     render();
     clearTimeout(saveTimer);
     saveTimer = setTimeout(() => run(async () => { await ctrlOut(REQ.SAVE); say('Saved on the pad.'); }), 400);
@@ -227,6 +258,12 @@ $('long').onchange = e => setByte(OFF.long, clamp(Math.round(e.target.value / 10
 $('switch').onchange = e => setByte(OFF.sw, clamp(Math.round(e.target.value * 10), 0, 255));
 $('glow').onchange = e => setByte(OFF.glow, Number(e.target.value));
 $('flash').onchange = e => setByte(OFF.flash, Number(e.target.value));
+for (let k = 0; k < 3; k++) {
+  $('color' + k).onchange = e => {
+    const v = e.target.value;   // #rrggbb
+    setBytes(colorOffset() + k * 3, [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16)));
+  };
+}
 $('nextplays').onchange = e => setByte(OFF.flags, (cfg[OFF.flags] & ~1) | (e.target.checked ? 1 : 0));
 
 $('toggleplaying').onclick = () => run(async () => { await ctrlOut(REQ.PLAYING, info.playing ? 0 : 1); await refreshInfo(); });
