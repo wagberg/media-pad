@@ -11,9 +11,18 @@
 //   KEY1 Play, KEY2 Pause, KEY3 Next / long: Previous, knob push Mute,
 //   knob turn volume
 //
-// For one Play/Pause key, set KEY1 to "Play or Pause (remembered)" on Android (the
-// plain toggle 0xCD does not reach Android with this USB ID) or to the plain toggle
-// elsewhere. The second profile is for other uses; it starts as a copy.
+// The second profile is for other uses; it starts as a copy.
+//
+// Host detection: each system sets up USB devices in its own way, so the pad can tell
+// from the setup requests which one it is plugged into (see host_setup()). The
+// play/pause actions are then sent the way that system understands them:
+//   Android: "Play/Pause toggle" sends Play or Pause from the remembered state (the
+//            plain toggle 0xCD does not reach Android with this USB ID).
+//   Linux:   Pause sends the toggle 0xCD (Linux sees 0xB1 as the Pause/Break key).
+//   Apple, Windows, not detected: sent as chosen.
+// All keys blink twice in the system's colour once it is known: Android green, Apple
+// white, Windows blue, Linux yellow. The "System" setting can set it by hand or turn
+// this off.
 //
 // A key with no long-press action fires on press (instant). A key with one fires
 // its short action on release, or the long action once held long enough.
@@ -44,6 +53,9 @@
 #include <neo.h>
 #include <usb_conkbd.h>
 #include <usb_handler.h>
+#include <usb_descr.h>
+
+#define CON_MEDIA_PLAYPAUSE 0xCD
 
 void USB_interrupt(void);
 void USB_ISR(void) __interrupt(INT_NO_USB) {
@@ -76,7 +88,7 @@ static uint16_t millis(void) {
   return v;
 }
 
-#define FW_VERSION       7
+#define FW_VERSION       8
 #define PROTO_VERSION    1
 
 #define TICK_MS          5        // knob is polled every 1 ms within a tick
@@ -125,13 +137,19 @@ typedef struct {
   uint8_t flags;         // bit0: Next sets "playing"
   uint8_t map[NUM_PROFILES][S_COUNT];
   uint8_t color[3][3];   // LED colour per key {R, G, B}, scaled by the glow/flash level
+  uint8_t host;          // HOST_AUTO, HOST_OFF or a fixed system
 } settings_t;
 
+// Systems. HOST_AUTO = detect; as a detection result it means "not known (yet)".
+enum { HOST_AUTO = 0, HOST_OFF, HOST_ANDROID, HOST_APPLE, HOST_WINDOWS, HOST_LINUX, HOST_COUNT };
+
 #define FLAG_NEXT_PLAYS  0x01
-#define SETTINGS_VERSION 2   // 1 had no colours
+#define SETTINGS_VERSION 3   // 1 had no colours, 2 no host
 #define SETTINGS_LEN     sizeof(settings_t)
-#define SETTINGS_LEN_V1  (SETTINGS_LEN - 9)
-#define OFF_COLOR        (SETTINGS_LEN - 9)
+#define OFF_COLOR        (8 + NUM_PROFILES * S_COUNT)
+#define OFF_HOST         (OFF_COLOR + 9)
+#define SETTINGS_LEN_V1  OFF_COLOR
+#define SETTINGS_LEN_V2  OFF_HOST
 #define FIRST_FREE_BYTE  2   // magic and version are read-only over USB
 
 __xdata settings_t cfg;
@@ -146,7 +164,8 @@ static __code settings_t defaults = {
     {   0, 255,   0 },   // KEY1 Play:  green
     { 255,  40,   0 },   // KEY2 Pause: red-orange
     {   0,  80, 255 },   // KEY3 Next:  blue
-  }
+  },
+  HOST_AUTO
 };
 
 static uint8_t ee_read(uint8_t addr) {
@@ -187,6 +206,7 @@ static __bit settings_valid(uint8_t addr, uint8_t val) {
   if(addr == 3) return val >= 10;                             // long press >= 100 ms
   if(addr == 5 || addr == 6) return val <= 127;               // LED levels
   if(addr >= 8 && addr < OFF_COLOR) return val < ACT_COUNT;  // map
+  if(addr == OFF_HOST) return val < HOST_COUNT;               // system
   return 1;                                                   // flags, colours
 }
 
@@ -196,7 +216,8 @@ static void settings_load(void) {
   settings_defaults();
   if(ee_read(0) != SETTINGS_MAGIC) return;
   v = ee_read(1);
-  if(v == 1) len = SETTINGS_LEN_V1;          // older block: keep it, colours stay default
+  if(v == 1) len = SETTINGS_LEN_V1;          // older blocks: keep them, the rest is default
+  else if(v == 2) len = SETTINGS_LEN_V2;
   else if(v == SETTINGS_VERSION) len = SETTINGS_LEN;
   else return;
   for(i = FIRST_FREE_BYTE; i < len; i++) {
@@ -238,6 +259,35 @@ static void leds_blink(uint8_t n) {
   }
 }
 
+// All keys blink twice in a system's colour (at the flash level), without holding up
+// the main loop: leds_host_tick() runs instead of leds_update() while it lasts.
+static __code uint8_t host_color[4][3] = {
+  {   0, 255,  40 },   // Android: green
+  { 255, 255, 255 },   // Apple:   white
+  {   0,  90, 255 },   // Windows: blue
+  { 255, 170,   0 },   // Linux:   yellow
+};
+
+#define HOST_BLINK_MS    500      // one blink: 300 ms on, 200 ms off
+static uint8_t  host_blink;       // system being shown, 0 = none
+static uint16_t host_blink_since;
+
+static __bit leds_host_tick(uint16_t t) {       // 1 while the blink is running
+  uint8_t i, c[3];
+  uint16_t ms = t - host_blink_since;
+  if(!host_blink) return 0;
+  if(ms >= 2 * HOST_BLINK_MS) { host_blink = 0; return 0; }
+  neo[0] = neo[1] = neo[2] = 0;                  // the normal glow fades in afterwards
+  if(ms % HOST_BLINK_MS < 300) {
+    for(i = 0; i < 3; i++) c[i] = ((uint16_t)cfg.led_flash * host_color[host_blink - HOST_ANDROID][i]) >> 8;
+    EA = 0;
+    for(i = 3; i; i--) NEO_writeColor(c[0], c[1], c[2]);
+    EA = 1;
+  }
+  else leds_show();
+  return 1;
+}
+
 static void leds_update(void) {
   uint8_t i, rest;
   for(i = 0; i < 3; i++) {
@@ -259,15 +309,25 @@ static void media(uint16_t code) {
   CON_release(code);
 }
 
+static uint8_t host;      // system the codes are sent for (HOST_AUTO = as chosen)
+
+// Pause: Linux treats 0xB1 as the Pause/Break key, so send the toggle there.
+static void send_pause(void) {
+  media(host == HOST_LINUX ? CON_MEDIA_PLAYPAUSE : CON_MEDIA_PAUSE);
+  playing = 0;
+}
+
 static void run_action(uint8_t act) {
+  // Android drops the toggle with this USB ID: use the remembered state instead.
+  if(act == ACT_PLAYPAUSE && host == HOST_ANDROID) act = ACT_TOGGLE;
   switch(act) {
     case ACT_PLAY:      media(CON_MEDIA_PLAY);  playing = 1; break;
-    case ACT_PAUSE:     media(CON_MEDIA_PAUSE); playing = 0; break;
+    case ACT_PAUSE:     send_pause(); break;
     case ACT_TOGGLE:
-      if(playing) { media(CON_MEDIA_PAUSE); playing = 0; }
+      if(playing) send_pause();
       else        { media(CON_MEDIA_PLAY);  playing = 1; }
       break;
-    case ACT_PLAYPAUSE: media(0xCD); playing = !playing; break;
+    case ACT_PLAYPAUSE: media(CON_MEDIA_PLAYPAUSE); playing = !playing; break;
     case ACT_NEXT:      media(CON_MEDIA_NEXT); if(cfg.flags & FLAG_NEXT_PLAYS) playing = 1; break;
     case ACT_PREV:      media(CON_MEDIA_PREV);  break;
     case ACT_STOP:      media(CON_MEDIA_STOP);  playing = 0; break;
@@ -390,6 +450,83 @@ static void log_type(void) {
 #endif
 
 // ===================================================================================
+// Host detection (called from the USB interrupt for every SETUP packet and bus event)
+//
+// Signs, from logs of each system setting the pad up (README, "USB request log"):
+//   Windows: asks for the Microsoft OS 2.0 descriptor set, or the configuration
+//            descriptor with 255 bytes straight away.
+//   Apple:   asks for the first 8 bytes of the device descriptor, or sends HID
+//            SET_PROTOCOL (iPadOS; macOS not logged yet).
+//   Android: after the kernel, Android itself reads the strings, asking for the
+//            language list with 254 bytes.
+//   Linux:   reads 64 bytes of the device descriptor, then resets the bus before
+//            giving the pad its address. Android's kernel does the same, so Linux
+//            is only decided once the pad has been configured for LINUX_WAIT_MS
+//            without an Android sign.
+// A bus reset after the pad was configured means a new setup (another host through
+// a switch, say): the signs start again.
+// ===================================================================================
+#define SIGN_WINDOWS     0x01
+#define SIGN_APPLE       0x02
+#define SIGN_ANDROID     0x04
+#define SIGN_LINUX       0x08
+#define SIGN_DEV64       0x10     // device descriptor asked with 64 bytes
+#define SIGN_CONFIG      0x80     // SET_CONFIGURATION seen
+#define LINUX_WAIT_MS    3000
+static volatile uint8_t host_signs;
+static uint8_t detected;          // HOST_AUTO until known
+
+#pragma save
+#pragma nooverlay
+void USB_setup_seen(void) {
+  uint8_t t = USB_setupBuf->bRequestType, r = USB_setupBuf->bRequest;
+  uint8_t dt = USB_setupBuf->wValueH, len = USB_setupBuf->wLengthL;
+  if(USB_setupBuf->wLengthH) len = 0;          // none of the signs is that long
+  if(t == 0xC0 && r == MS_OS20_VENDOR_CODE) host_signs |= SIGN_WINDOWS;
+  else if(t == 0x80 && r == USB_GET_DESCRIPTOR) {
+    if(dt == USB_DESCR_TYP_DEVICE) {
+      if(len == 8)    host_signs |= SIGN_APPLE;
+      if(len == 0x40) host_signs |= SIGN_DEV64;
+    }
+    else if(dt == USB_DESCR_TYP_CONFIG && len == 0xFF) host_signs |= SIGN_WINDOWS;
+    else if(dt == USB_DESCR_TYP_STRING && len == 0xFE) host_signs |= SIGN_ANDROID;
+  }
+  else if(t == 0x21 && r == 0x0B) host_signs |= SIGN_APPLE;     // HID SET_PROTOCOL
+  else if(t == 0x00 && r == USB_SET_CONFIGURATION) host_signs |= SIGN_CONFIG;
+  #ifdef DEBUG_LOG
+  LOG_setup();
+  #endif
+}
+
+void USB_event_seen(uint8_t e) {                // 0 bus reset, 1 suspend, 2 resume
+  if(e == 0) {
+    if(host_signs & SIGN_CONFIG) host_signs = 0;
+    else if(host_signs & SIGN_DEV64) host_signs |= SIGN_LINUX;
+  }
+  #ifdef DEBUG_LOG
+  LOG_event(e);
+  #endif
+}
+#pragma restore
+
+// Called from the main loop: update `detected` and `host`.
+static void host_update(uint16_t t) {
+  static uint16_t config_since;
+  static __bit config_seen;
+  uint8_t s = host_signs;
+  if(!(s & SIGN_CONFIG)) { config_seen = 0; detected = HOST_AUTO; }
+  else if(!config_seen) { config_seen = 1; config_since = t; }
+  if(s & SIGN_WINDOWS)      detected = HOST_WINDOWS;
+  else if(s & SIGN_APPLE)   detected = HOST_APPLE;
+  else if(s & SIGN_ANDROID) detected = HOST_ANDROID;
+  else if((s & SIGN_LINUX) && config_seen && (uint16_t)(t - config_since) >= LINUX_WAIT_MS)
+    detected = HOST_LINUX;
+  if(cfg.host == HOST_AUTO)     host = detected;
+  else if(cfg.host == HOST_OFF) host = HOST_AUTO;
+  else                          host = cfg.host;
+}
+
+// ===================================================================================
 // WebUSB / vendor requests (called from the USB interrupt)
 //
 // bmRequestType vendor, recipient interface 0. Values travel in wValue, so OUT
@@ -405,7 +542,8 @@ static void log_type(void) {
 //   0x08 OUT SET_PLAYING   wValueL = 0/1
 //   0x09 IN  GET_LOG       debug build only; wValueL = first entry ->
 //                          log_total, LOG_MAX, then up to 7 entries of 8 bytes
-// GET_INFO byte 10: feature flags, bit 0 = request log (debug build).
+// GET_INFO byte 10: feature flags, bit 0 = request log (debug build). Byte 11: the
+// detected system (HOST_*, HOST_AUTO = not known), byte 12: the detection signs.
 // Slow work is handed to the main loop through `pending`.
 // ===================================================================================
 #define REQ_GET_INFO     0x01
@@ -458,7 +596,9 @@ uint8_t VENDOR_request(void) {
       #else
       EP0_buffer[10] = 0x00;
       #endif
-      return maxlen < 11 ? maxlen : 11;
+      EP0_buffer[11] = detected;
+      EP0_buffer[12] = host_signs;
+      return maxlen < 13 ? maxlen : 13;
     case REQ_GET_SETTINGS:
       p = (__xdata uint8_t *)&cfg;
       for(i = 0; i < SETTINGS_LEN; i++) EP0_buffer[i] = p[i];
@@ -466,7 +606,8 @@ uint8_t VENDOR_request(void) {
     case REQ_SET_BYTE:
       if(!settings_valid(addr, val)) return 0xFF;
       ((__xdata uint8_t *)&cfg)[addr] = val;
-      if(addr >= OFF_COLOR) neo[(uint8_t)(addr - OFF_COLOR) / 3] = cfg.led_flash;  // show the new colour
+      if(addr >= OFF_COLOR && addr < OFF_HOST)
+        neo[(uint8_t)(addr - OFF_COLOR) / 3] = cfg.led_flash;                // show the new colour
       return 0;
     case REQ_SAVE:        pending |= PEND_SAVE;     return 0;
     case REQ_DEFAULTS:    pending |= PEND_DEFAULTS; return 0;
@@ -521,6 +662,7 @@ void main(void) {
   uint8_t  type_combo = 0;      // 0 idle, 1 counting, 2 typed (wait for release)
   #endif
   uint16_t t, held, long_ms, switch_ms;
+  uint8_t  shown_host = HOST_AUTO;  // system last shown on the LEDs
 
   // Bootloader if KEY1 is held at power-on
   NEO_init();
@@ -614,6 +756,13 @@ void main(void) {
     else type_combo = 0;
     #endif
 
+    // ---- system: blink its colour when it becomes known or changes -----------
+    host_update(t);
+    if(host != shown_host) {
+      shown_host = host;
+      if(host >= HOST_ANDROID) { host_blink = host; host_blink_since = t; }
+    }
+
     // ---- requests from the settings page ------------------------------------
     if(pending) {
       EA = 0; now = pending; pending = 0; EA = 1;
@@ -623,7 +772,7 @@ void main(void) {
       if(now & PEND_BOOT)     enter_bootloader();
     }
 
-    leds_update();
+    if(!leds_host_tick(t)) leds_update();
     for(i = TICK_MS; i; i--) {                     // poll the knob every 1 ms
       knob_poll();
       DLY_ms(1);

@@ -25,6 +25,9 @@ volume on the knob, coloured key lights.
   (off by default).
 - Key 1 glows while the pad thinks music is playing, Key 2 while paused. Pressed keys
   flash. Each key has its own colour, set on the settings page.
+- The pad recognises the system it is plugged into and adapts the play/pause codes to
+  it (see "System detection"). All keys blink twice in the system's colour: Android
+  green, Apple white, Windows blue, Linux yellow.
 
 The pad cannot know whether music is really playing; it remembers what its own keys
 last did.
@@ -41,7 +44,10 @@ Only Android treats the keys differently because of this ID. On Linux the ID onl
 decides which driver picks up the pad (see "Why the USB interfaces look odd"); Windows
 and iPadOS are not known to handle media keys differently per ID.
 
-#### What each action does, per system (tested)
+#### What each code does, per system (tested)
+
+This is what the systems do with the raw codes, i.e. with "System" set to "Nothing"
+on the settings page. With detection on, the pad works around the gaps (below).
 
 | System | Play | Pause | Play/Pause toggle |
 |---|---|---|---|
@@ -54,20 +60,40 @@ and iPadOS are not known to handle media keys differently per ID.
 So separate Play and Pause keys only behave as such on Android and iPadOS. On
 Windows and Linux every key that does anything toggles.
 
-**Which action to use:**
+#### System detection
 
-| System | Separate keys | One key for both |
+Each system sets up a USB device in its own way, so the pad can tell from the first
+requests which one it is plugged into (found with the debug firmware, see "USB request
+log"):
+
+| System | Sign | LED colour |
 |---|---|---|
-| Android | Play + Pause (default) | Key 1: "Play or Pause (remembered)" |
-| iPadOS | Play + Pause (default) | Key 1: "Play/Pause toggle" |
-| Windows 11 | not possible | Key 1: any of them |
-| Linux | not possible | Key 1: Play or "Play/Pause toggle" |
+| Windows | asks for Microsoft's OS 2.0 descriptors, or the configuration with 255 bytes | blue |
+| Apple | asks for only 8 bytes of the device descriptor, or sends HID SET_PROTOCOL (seen on iPadOS; macOS not logged yet) | white |
+| Android | reads the name strings a second time, asking for 254 bytes | green |
+| Linux | resets the bus after the first device descriptor read, and no Android sign within 3 s | yellow |
+
+It then sends the play/pause actions so that they work on that system:
+
+| Action | Android | Apple | Windows | Linux |
+|---|---|---|---|---|
+| Play | Play | Play | Play (toggles) | Play (toggles) |
+| Pause | Pause | Pause | Pause (toggles) | **toggle**, since Pause does nothing |
+| Play/Pause toggle | **Play or Pause, remembered**, since the toggle does nothing | toggle | toggle | toggle |
+
+So "Play/Pause toggle" is the action for one key on every system, and the Pause key
+does something on Linux. Separate Play and Pause still only work on Android and
+Apple: Windows and Linux make every play code a toggle, and the pad cannot see
+whether music is playing.
+
+If no sign is found (another kind of device), the actions are sent as chosen. The
+"System" setting on the settings page can fix the system by hand or turn the
+adapting off.
 
 "Play or Pause (remembered)" sends Play or Pause depending on what the pad's own keys
 did last, so it can get out of step if you pause from the phone or tablet; one press
-on the Pause key puts it right again. On Linux it only half works (its Pause does
-nothing). On a Linux desktop you can map the keys to `playerctl play` /
-`playerctl pause` yourself to get separate keys.
+on the Pause key puts it right again. On a Linux desktop you can map the keys to
+`playerctl play` / `playerctl pause` yourself to get separate keys.
 
 #### How a key press reaches the system
 

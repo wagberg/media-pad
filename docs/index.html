@@ -87,6 +87,7 @@
       <span class="chip" id="st-fw"></span>
       <span class="chip" id="st-profile"></span>
       <span class="chip" id="st-playing"></span>
+      <span class="chip" id="st-host" hidden></span>
     </div>
     <p id="msg"></p>
     <p class="note" id="nousb" hidden>This browser has no WebUSB. Use Chrome (on Android or a computer).</p>
@@ -98,8 +99,10 @@
       <div class="tabs" role="tablist" id="tabs"></div>
       <table><tbody id="map"></tbody></table>
       <p class="note">A key with a long-press action fires its short action on release instead of on press.</p>
-      <p class="note">One key for Play and Pause: on Android set Key 1 to "Play or Pause (remembered)";
+      <p class="note" id="onekey-old">One key for Play and Pause: on Android set Key 1 to "Play or Pause (remembered)";
         on iPadOS, Windows and Linux use "Play/Pause toggle".</p>
+      <p class="note" id="onekey-new" hidden>One key for Play and Pause: set Key 1 to "Play/Pause toggle". With
+        "System" below on automatic, the pad sends it the way the detected system understands.</p>
       <p class="note">The second profile is for another use. Holding the knob switches profile when
         "Knob hold to switch profile" below is set (0 = off).</p>
     </section>
@@ -125,6 +128,24 @@
       <p class="note" id="nocolor" hidden>Key colours need firmware 4 or newer.</p>
       <p><label class="check"><input type="checkbox" id="nextplays">
         Next counts as "playing" (Spotify starts playing on Next)</label></p>
+    </section>
+
+    <section class="card" id="hostcard" hidden>
+      <h2>System</h2>
+      <label class="field">The pad's key codes are adapted to
+        <select id="host">
+          <option value="0">The detected system (automatic)</option>
+          <option value="2">Android</option>
+          <option value="3">Apple (iPadOS, iOS, macOS)</option>
+          <option value="4">Windows</option>
+          <option value="5">Linux</option>
+          <option value="1">Nothing: send each action as chosen</option>
+        </select></label>
+      <p class="note">The pad recognises the system from how it sets the pad up over USB, and all keys blink
+        twice in its colour: Android green, Apple white, Windows blue, Linux yellow (after about 3 s).</p>
+      <p class="note">What changes: on Android, "Play/Pause toggle" sends Play or Pause from the remembered
+        state, since Android ignores the toggle from this pad. On Linux, Pause sends the toggle, since Linux
+        takes the Pause code for the Pause/Break key. Apple and Windows get the codes as chosen.</p>
     </section>
 
     <section class="card">
@@ -194,6 +215,7 @@ import { BOOTLOADER, flashFirmware } from './ch55x.js';
 
 const VID = 0x046d, PID = 0xc532;
 const REQ = { INFO: 1, GET: 2, SET: 3, SAVE: 4, DEFAULTS: 5, ACTION: 6, BOOT: 7, PLAYING: 8, LOG: 9 };
+const HOSTS = ['', '', 'Android', 'Apple', 'Windows', 'Linux'];
 const ACTIONS = ['Nothing', 'Play', 'Pause', 'Play or Pause (remembered)', 'Play/Pause toggle (not on Android)',
   'Next', 'Previous', 'Stop', 'Mute', 'Volume up', 'Volume down'];
 const SLOTS = [['Key 1', 0], ['Key 1 held', 1], ['Key 2', 2], ['Key 2 held', 3], ['Key 3', 4], ['Key 3 held', 5],
@@ -226,12 +248,14 @@ async function open(d) {
   $('connect').hidden = true; $('disconnect').hidden = false;
   $('ui').hidden = false; $('status').hidden = false;
   say('Connected.');
+  // Linux is only decided 3 s after the pad was set up: look again if it was too early.
+  if (hasHost() && !info.detected) setTimeout(() => dev && run(refreshInfo), 4000);
 }
 
 async function refresh() {
-  const i = await ctrlIn(REQ.INFO, 11);
+  const i = await ctrlIn(REQ.INFO, 13);
   info = { proto: i[0], fw: i[1], playing: i[2], profile: i[3], len: i[4], profiles: i[5], slots: i[6], actions: i[7],
-           flags: i.length > 10 ? i[10] : 0 };
+           flags: i.length > 10 ? i[10] : 0, detected: i.length > 11 ? i[11] : 0 };
   cfg = Array.from(await ctrlIn(REQ.GET, info.len));
   render();
 }
@@ -240,6 +264,9 @@ function mapIndex(p, slot) { return OFF.map + p * info.slots + slot; }
 // Key colours {R, G, B} x 3 follow the map (firmware 4+).
 function colorOffset() { return OFF.map + info.profiles * info.slots; }
 function hasColors() { return info.len >= colorOffset() + 9; }
+// The system setting follows the colours (firmware 8+).
+function hostOffset() { return colorOffset() + 9; }
+function hasHost() { return info.len > hostOffset(); }
 const hex2 = v => v.toString(16).padStart(2, '0');
 
 function render() {
@@ -249,6 +276,15 @@ function render() {
   renderFirmware();
   $('st-profile').textContent = 'Active: profile ' + (cfg[OFF.profile] + 1);
   $('st-playing').textContent = info.playing ? 'Thinks: playing' : 'Thinks: paused';
+  $('st-host').hidden = $('hostcard').hidden = $('onekey-new').hidden = !hasHost();
+  $('onekey-old').hidden = hasHost();
+  if (hasHost()) {
+    const set = cfg[hostOffset()], det = HOSTS[info.detected] || 'not known yet';
+    $('st-host').textContent = set === 0 ? 'System: ' + det
+      : set === 1 ? 'System: not adapted (detected: ' + det + ')'
+      : 'System: ' + HOSTS[set] + ' (set; detected: ' + det + ')';
+    $('host').value = set;
+  }
 
   const tabs = $('tabs'); tabs.textContent = '';
   for (let p = 0; p < info.profiles; p++) {
@@ -272,7 +308,8 @@ function render() {
     const th = document.createElement('th'); th.textContent = label; tr.appendChild(th);
     const td = document.createElement('td');
     const sel = document.createElement('select');
-    ACTIONS.slice(0, info.actions).forEach((name, a) => sel.add(new Option(name, a)));
+    ACTIONS.slice(0, info.actions).forEach((name, a) =>
+      sel.add(new Option(a === 4 && hasHost() ? 'Play/Pause toggle' : name, a)));
     const at = mapIndex(shownProfile, slot);
     sel.value = cfg[at];
     sel.onchange = () => setByte(at, Number(sel.value));
@@ -301,8 +338,9 @@ function render() {
 }
 
 async function refreshInfo() {
-  const i = await ctrlIn(REQ.INFO, 11);
+  const i = await ctrlIn(REQ.INFO, 13);
   info.playing = i[2];
+  if (i.length > 11) info.detected = i[11];
   render();
 }
 
@@ -336,6 +374,7 @@ for (let k = 0; k < 3; k++) {
     setBytes(colorOffset() + k * 3, [1, 3, 5].map(i => parseInt(v.slice(i, i + 2), 16)));
   };
 }
+$('host').onchange = e => setByte(hostOffset(), Number(e.target.value));
 $('nextplays').onchange = e => setByte(OFF.flags, (cfg[OFF.flags] & ~1) | (e.target.checked ? 1 : 0));
 
 $('toggleplaying').onclick = () => run(async () => { await ctrlOut(REQ.PLAYING, info.playing ? 0 : 1); await refreshInfo(); });
