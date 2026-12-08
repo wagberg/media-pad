@@ -42,6 +42,9 @@ void USB_EP0_copyDescr(uint8_t len) {
 void USB_EP0_SETUP(void) {
   uint8_t len = USB_RX_LEN;
   if(len == (sizeof(USB_SETUP_REQ))) {
+    #ifdef USB_SETUP_LOG_handler
+    USB_SETUP_LOG_handler();                      // debug build: record the request
+    #endif
     SetupLen = ((uint16_t)USB_setupBuf->wLengthH<<8) | (USB_setupBuf->wLengthL);
     len = 0;                                      // default is success and upload 0 length
     SetupReq = USB_setupBuf->bRequest;
@@ -434,6 +437,9 @@ void USB_interrupt(void) {   // inline not really working in multiple files in S
     #ifdef USB_RESET_handler
     USB_RESET_handler();                    // custom reset handler
     #endif
+    #ifdef USB_EVENT_LOG_handler
+    USB_EVENT_LOG_handler(0);               // debug build: bus reset
+    #endif
 
     USB_DEV_AD   = 0x00;
     UIF_SUSPEND  = 0;
@@ -443,6 +449,9 @@ void USB_interrupt(void) {   // inline not really working in multiple files in S
     
   // USB bus suspend / wake up
   if (UIF_SUSPEND) {
+    #ifdef USB_EVENT_LOG_handler
+    USB_EVENT_LOG_handler((USB_MIS_ST & bUMS_SUSPEND) ? 1 : 2);  // debug: suspend / resume
+    #endif
     UIF_SUSPEND = 0;
     if ( !(USB_MIS_ST & bUMS_SUSPEND) ) USB_INT_FG = 0xFF;  // clear interrupt flag
   }

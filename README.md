@@ -164,6 +164,36 @@ python3 tools/chprog.py media_pad.bin # with the pad in bootloader mode
 `make publish` builds and copies the firmware to `docs/firmware/`, where the web
 flasher picks it up.
 
+## USB request log (debug firmware)
+
+A debug build records how the device the pad is plugged into sets it up: the first 64
+USB control requests and bus events after power-up. Systems differ here (for example,
+only Windows asks for Microsoft's descriptors), so the log shows what each one does.
+
+```bash
+cd firmware
+make debug                                   # builds media_pad_debug.bin
+python3 tools/chprog.py media_pad_debug.bin  # with the pad in bootloader mode
+```
+
+The log lives in the pad's RAM, so it is lost when the pad is unplugged; read it on the
+same device it was recorded on:
+
+- **Settings page** (Chrome or Edge on Android, Windows, Linux, macOS): connect the pad,
+  open "USB request log" and press "Read the log from the pad". The page's own requests
+  are not logged.
+- **Typed out** (anywhere, including iPadOS): focus a text field (Notes, an editor),
+  hold Key 2 + Key 3 for 3 s. The pad types the log, then paste the text into the box
+  on the settings page (on any device) to decode it. Only digits, a–f, space and Enter
+  are typed, so the keyboard layout does not matter.
+
+Typed format: the first line is the firmware version and the number of entries
+recorded (hex). Then one line per entry, `rt rq vvvv iiii llll`: the request type,
+request, value, index and length of the USB SETUP packet, in hex. `ff 00` is a bus
+reset, `ff 01` suspend, `ff 02` resume.
+
+Flash the normal firmware again afterwards (from the settings page or `make bin`).
+
 ## Linux: udev rules
 
 Lets your user account reach the pad and the bootloader without root:

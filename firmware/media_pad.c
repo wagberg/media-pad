@@ -26,6 +26,12 @@
 // Bootloader: hold KEY1 while plugging in, hold KEY1 + KEY3 for 5 s, or from the
 // settings page.
 //
+// Debug build (make debug, defines DEBUG_LOG): logs the first 64 USB control
+// requests and bus events after power-up, to see how each host sets the pad up.
+// Read it on the settings page (GET_LOG), or hold KEY2 + KEY3 for 3 s and the pad
+// types it as hex into whatever has keyboard focus (works without WebUSB, e.g. on
+// iPadOS). Format: see "USB request log" in ../README.md.
+//
 // USB: ID 046D:C532 (Logitech) so Android uses its key layout, where 0xB1 is
 // MEDIA_PAUSE. Interfaces 0..2 are empty vendor interfaces (Linux hid-logitech-dj
 // rejects plain HID interfaces 0..2 of this ID); interface 0 also takes the
@@ -70,7 +76,7 @@ static uint16_t millis(void) {
   return v;
 }
 
-#define FW_VERSION       6
+#define FW_VERSION       7
 #define PROTO_VERSION    1
 
 #define TICK_MS          5        // knob is polled every 1 ms within a tick
@@ -307,6 +313,83 @@ static void knob_poll(void) {
 }
 
 // ===================================================================================
+// Debug build: log of USB control requests (filled from the USB interrupt)
+//
+// Each entry is the 8-byte SETUP packet as the host sent it (bmRequestType,
+// bRequest, wValue, wIndex, wLength; 16-bit fields little-endian), or an event:
+// FF 00 = bus reset, FF 01 = suspend, FF 02 = resume. The settings page's own
+// requests (vendor, interface 0) are left out. Only the first LOG_MAX are kept;
+// log_total keeps counting (up to 255).
+// ===================================================================================
+#ifdef DEBUG_LOG
+#define LOG_MAX          64
+#define LOG_TYPE_MS      3000     // hold KEY2 + KEY3 this long to type the log
+__xdata uint8_t usb_log[LOG_MAX * 8];
+static volatile uint8_t log_total;
+
+#pragma save
+#pragma nooverlay
+static void log_add(void) {
+  if(log_total < 255) log_total++;
+}
+
+void LOG_setup(void) {
+  uint8_t i, t = USB_setupBuf->bRequestType;
+  __xdata uint8_t *d;
+  if((t & USB_REQ_TYP_MASK) == USB_REQ_TYP_VENDOR
+     && (t & USB_REQ_RECIP_MASK) == USB_REQ_RECIP_INTERF
+     && USB_setupBuf->wIndexL == 0) return;      // the settings page's own requests
+  if(log_total < LOG_MAX) {
+    d = usb_log + (uint16_t)log_total * 8;
+    for(i = 0; i < 8; i++) d[i] = EP0_buffer[i];
+  }
+  log_add();
+}
+
+void LOG_event(uint8_t e) {
+  uint8_t i;
+  __xdata uint8_t *d;
+  if(log_total < LOG_MAX) {
+    d = usb_log + (uint16_t)log_total * 8;
+    d[0] = 0xFF; d[1] = e;
+    for(i = 2; i < 8; i++) d[i] = 0;
+  }
+  log_add();
+}
+#pragma restore
+
+// Type the log as lowercase hex: digits, a-f, space and Enter come out the same on
+// most keyboard layouts. First line: firmware version and log_total. Then one line
+// per entry: "rt rq vvvv iiii llll" (wValue, wIndex, wLength as 16-bit numbers).
+static void type_char(char c) {
+  KBD_type(c);
+  WDT_reset();
+}
+
+static void type_hex(uint8_t v) {
+  static __code char digits[] = "0123456789abcdef";
+  type_char(digits[v >> 4]);
+  type_char(digits[v & 15]);
+}
+
+static void log_type(void) {
+  uint8_t i, n;
+  __xdata uint8_t *d;
+  neo[0] = neo[1] = neo[2] = cfg.led_flash; leds_show();
+  n = log_total < LOG_MAX ? log_total : LOG_MAX;
+  type_hex(FW_VERSION); type_char(' '); type_hex(log_total); type_char('\n');
+  for(i = 0; i < n; i++) {
+    d = usb_log + (uint16_t)i * 8;
+    type_hex(d[0]); type_char(' ');
+    type_hex(d[1]); type_char(' ');
+    type_hex(d[3]); type_hex(d[2]); type_char(' ');
+    type_hex(d[5]); type_hex(d[4]); type_char(' ');
+    type_hex(d[7]); type_hex(d[6]); type_char('\n');
+  }
+}
+#endif
+
+// ===================================================================================
 // WebUSB / vendor requests (called from the USB interrupt)
 //
 // bmRequestType vendor, recipient interface 0. Values travel in wValue, so OUT
@@ -320,6 +403,9 @@ static void knob_poll(void) {
 //   0x06 OUT RUN_ACTION    wValueL = action
 //   0x07 OUT BOOTLOADER
 //   0x08 OUT SET_PLAYING   wValueL = 0/1
+//   0x09 IN  GET_LOG       debug build only; wValueL = first entry ->
+//                          log_total, LOG_MAX, then up to 7 entries of 8 bytes
+// GET_INFO byte 10: feature flags, bit 0 = request log (debug build).
 // Slow work is handed to the main loop through `pending`.
 // ===================================================================================
 #define REQ_GET_INFO     0x01
@@ -330,6 +416,7 @@ static void knob_poll(void) {
 #define REQ_RUN_ACTION   0x06
 #define REQ_BOOTLOADER   0x07
 #define REQ_SET_PLAYING  0x08
+#define REQ_GET_LOG      0x09
 
 #define PEND_SAVE        0x01
 #define PEND_DEFAULTS    0x02
@@ -366,7 +453,12 @@ uint8_t VENDOR_request(void) {
       EP0_buffer[7] = ACT_COUNT;
       EP0_buffer[8] = (uint8_t)ms_count;          // uptime in ms (for checking timing)
       EP0_buffer[9] = (uint8_t)(ms_count >> 8);
-      return maxlen < 10 ? maxlen : 10;
+      #ifdef DEBUG_LOG
+      EP0_buffer[10] = 0x01;                      // flags: request log available
+      #else
+      EP0_buffer[10] = 0x00;
+      #endif
+      return maxlen < 11 ? maxlen : 11;
     case REQ_GET_SETTINGS:
       p = (__xdata uint8_t *)&cfg;
       for(i = 0; i < SETTINGS_LEN; i++) EP0_buffer[i] = p[i];
@@ -383,6 +475,18 @@ uint8_t VENDOR_request(void) {
       pending_action = val; pending |= PEND_ACTION; return 0;
     case REQ_BOOTLOADER:  pending |= PEND_BOOT;     return 0;
     case REQ_SET_PLAYING: playing = val ? 1 : 0;    return 0;
+    #ifdef DEBUG_LOG
+    case REQ_GET_LOG: {
+      uint8_t n = log_total < LOG_MAX ? log_total : LOG_MAX, len = 2;
+      EP0_buffer[0] = log_total;
+      EP0_buffer[1] = LOG_MAX;
+      for(addr = val; addr < n && len <= 58 - 8; addr++, len += 8) {
+        p = usb_log + (uint16_t)addr * 8;
+        for(i = 0; i < 8; i++) EP0_buffer[len + i] = p[i];
+      }
+      return maxlen < len ? maxlen : len;
+    }
+    #endif
     default: return 0xFF;
   }
 }
@@ -412,6 +516,10 @@ void main(void) {
   uint8_t  done_long = 0;       // bit i: long action of input i already fired
   uint16_t boot_since = 0;
   __bit    boot_combo = 0;
+  #ifdef DEBUG_LOG
+  uint16_t type_since = 0;
+  uint8_t  type_combo = 0;      // 0 idle, 1 counting, 2 typed (wait for release)
+  #endif
   uint16_t t, held, long_ms, switch_ms;
 
   // Bootloader if KEY1 is held at power-on
@@ -492,6 +600,19 @@ void main(void) {
       else if((uint16_t)(t - boot_since) >= BOOT_HOLD_MS) enter_bootloader();
     }
     else boot_combo = 0;
+
+    #ifdef DEBUG_LOG
+    // KEY2 + KEY3 held: type the USB request log
+    if(down[1] && down[2] && !down[0]) {
+      done_long |= 0x06;                          // no long/short actions from this
+      if(!type_combo) { type_combo = 1; type_since = t; }
+      else if(type_combo == 1 && (uint16_t)(t - type_since) >= LOG_TYPE_MS) {
+        type_combo = 2;
+        log_type();
+      }
+    }
+    else type_combo = 0;
+    #endif
 
     // ---- requests from the settings page ------------------------------------
     if(pending) {

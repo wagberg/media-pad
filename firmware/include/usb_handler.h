@@ -33,6 +33,13 @@ void HID_EP2_OUT(void);
 uint8_t VENDOR_request(void);                 // WebUSB settings requests (media_pad.c)
 #define USB_CTRL_NS_handler VENDOR_request    // non-standard (class/vendor) requests
 
+#ifdef DEBUG_LOG                              // debug build: log what the host asks
+void LOG_setup(void);                         // every SETUP packet (media_pad.c)
+void LOG_event(uint8_t e);                    // bus reset / suspend / resume
+#define USB_SETUP_LOG_handler LOG_setup
+#define USB_EVENT_LOG_handler LOG_event
+#endif
+
 // Endpoint callback functions
 #define EP0_SETUP_callback  USB_EP0_SETUP
 #define EP0_IN_callback     USB_EP0_IN

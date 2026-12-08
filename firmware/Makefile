@@ -27,7 +27,7 @@ WCHISP    ?= python3 tools/chprog.py
 # Compiler Flags
 CFLAGS  = -mmcs51 --model-small --no-xinit-opt
 CFLAGS += --xram-size $(XRAM_SIZE) --xram-loc $(XRAM_LOC) --code-size $(CODE_SIZE)
-CFLAGS += -I$(INCLUDE) -DFREQ_SYS=$(FREQ_SYS)
+CFLAGS += -I$(INCLUDE) -DFREQ_SYS=$(FREQ_SYS) $(EXTRA_CFLAGS)
 CFILES  = $(SKETCH) $(wildcard $(INCLUDE)/*.c)
 RFILES  = $(CFILES:.c=.rel)
 CLEAN   = rm -f *.ihx *.lk *.map *.mem *.lst *.rel *.rst *.sym *.asm *.adb
@@ -41,6 +41,7 @@ help:
 	@echo "make flash   compile, build and upload $(TARGET).bin to device"
 	@echo "make clean   remove all build files"
 	@echo "make publish build and copy $(TARGET).bin to the web flasher (../docs/firmware)"
+	@echo "make debug   build media_pad_debug.bin, which logs the host's USB requests"
 
 %.rel : %.c
 	@echo "Compiling $< ..."
@@ -71,6 +72,13 @@ bin: $(TARGET).bin size
 bin-hex: $(TARGET).bin $(TARGET).hex size
 
 install: flash
+
+# Debug build with the USB request log (see media_pad.c). Built from clean and
+# cleaned after, so its objects never mix with a normal build.
+debug:
+	@$(MAKE) --no-print-directory clean
+	@$(MAKE) --no-print-directory bin TARGET=$(TARGET)_debug EXTRA_CFLAGS=-DDEBUG_LOG
+	@$(MAKE) --no-print-directory removetemp
 
 # Copy the build to the web page's flasher and point its manifest at it.
 FW_VERSION = $(shell awk '$$2 == "FW_VERSION" {print $$3}' $(SKETCH))

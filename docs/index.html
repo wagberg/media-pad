@@ -66,6 +66,10 @@
   details summary { cursor: pointer; color: var(--ink); }
   details p, details li { margin: 6px 0; }
   details code { font-size: .85rem; }
+  pre.log { font: .8rem/1.4 ui-monospace, monospace; background: var(--chip); border-radius: 8px;
+    padding: 10px; overflow-x: auto; white-space: pre; margin: 10px 0 0; }
+  textarea { width: 100%; min-height: 6em; font: .85rem ui-monospace, monospace; color: var(--ink);
+    background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px; margin-top: 8px; }
   [hidden] { display: none !important; }
 </style>
 </head>
@@ -134,6 +138,24 @@
     </section>
   </div>
 
+  <section class="card" id="logcard">
+    <details id="logdetails">
+      <summary>USB request log (debug firmware)</summary>
+      <p>The debug firmware records the first 64 USB requests the device it is plugged into
+        sends while setting it up. This shows how each system talks to the pad.</p>
+      <div class="row">
+        <button id="logread" disabled>Read the log from the pad</button>
+        <button id="logcopy" hidden>Copy</button>
+      </div>
+      <p class="note" id="lognote">Connect a pad running the debug firmware to read its log here.
+        Where this page cannot connect (iPadOS), hold Key 2 + Key 3 for 3 s with a text field
+        focused: the pad types its log. Paste that text below to decode it.</p>
+      <textarea id="logpaste" placeholder="Paste a typed log here"></textarea>
+      <div class="row"><button id="logdecode">Decode pasted log</button></div>
+      <pre class="log" id="logout" hidden></pre>
+    </details>
+  </section>
+
   <section class="card" id="fwcard">
     <h2>Firmware</h2>
     <p id="fwinfo">Checking the firmware on this site ...</p>
@@ -171,7 +193,7 @@
 import { BOOTLOADER, flashFirmware } from './ch55x.js';
 
 const VID = 0x046d, PID = 0xc532;
-const REQ = { INFO: 1, GET: 2, SET: 3, SAVE: 4, DEFAULTS: 5, ACTION: 6, BOOT: 7, PLAYING: 8 };
+const REQ = { INFO: 1, GET: 2, SET: 3, SAVE: 4, DEFAULTS: 5, ACTION: 6, BOOT: 7, PLAYING: 8, LOG: 9 };
 const ACTIONS = ['Nothing', 'Play', 'Pause', 'Play or Pause (remembered)', 'Play/Pause toggle (not on Android)',
   'Next', 'Previous', 'Stop', 'Mute', 'Volume up', 'Volume down'];
 const SLOTS = [['Key 1', 0], ['Key 1 held', 1], ['Key 2', 2], ['Key 2 held', 3], ['Key 3', 4], ['Key 3 held', 5],
@@ -207,8 +229,9 @@ async function open(d) {
 }
 
 async function refresh() {
-  const i = await ctrlIn(REQ.INFO, 8);
-  info = { proto: i[0], fw: i[1], playing: i[2], profile: i[3], len: i[4], profiles: i[5], slots: i[6], actions: i[7] };
+  const i = await ctrlIn(REQ.INFO, 11);
+  info = { proto: i[0], fw: i[1], playing: i[2], profile: i[3], len: i[4], profiles: i[5], slots: i[6], actions: i[7],
+           flags: i.length > 10 ? i[10] : 0 };
   cfg = Array.from(await ctrlIn(REQ.GET, info.len));
   render();
 }
@@ -220,7 +243,9 @@ function hasColors() { return info.len >= colorOffset() + 9; }
 const hex2 = v => v.toString(16).padStart(2, '0');
 
 function render() {
-  $('st-fw').textContent = 'Firmware ' + info.fw;
+  $('st-fw').textContent = 'Firmware ' + info.fw + (info.flags & 1 ? ' (debug)' : '');
+  $('logread').disabled = !(info.flags & 1);
+  if (info.flags & 1) $('logdetails').open = true;
   renderFirmware();
   $('st-profile').textContent = 'Active: profile ' + (cfg[OFF.profile] + 1);
   $('st-playing').textContent = info.playing ? 'Thinks: playing' : 'Thinks: paused';
@@ -276,7 +301,7 @@ function render() {
 }
 
 async function refreshInfo() {
-  const i = await ctrlIn(REQ.INFO, 8);
+  const i = await ctrlIn(REQ.INFO, 11);
   info.playing = i[2];
   render();
 }
@@ -339,6 +364,98 @@ function gone() {
   $('ui').hidden = true; $('status').hidden = true;
   renderFirmware();
 }
+
+// ---- USB request log (debug firmware) ----------------------------------------------
+
+const hex = (v, n) => v.toString(16).padStart(n, '0');
+const DESC = { 1: 'device', 2: 'configuration', 3: 'string', 6: 'device qualifier', 7: 'other speed config',
+               0x0f: 'BOS', 0x21: 'HID', 0x22: 'HID report' };
+const STD = { 0: 'GET_STATUS', 1: 'CLEAR_FEATURE', 3: 'SET_FEATURE', 5: 'SET_ADDRESS', 6: 'GET_DESCRIPTOR',
+              8: 'GET_CONFIGURATION', 9: 'SET_CONFIGURATION', 10: 'GET_INTERFACE', 11: 'SET_INTERFACE' };
+const HIDREQ = { 1: 'GET_REPORT', 2: 'GET_IDLE', 3: 'GET_PROTOCOL', 9: 'SET_REPORT', 10: 'SET_IDLE', 11: 'SET_PROTOCOL' };
+const RECIP = ['device', 'interface', 'endpoint', 'other'];
+
+// Describe one entry {rt, rq, value, index, length}.
+function describe(e) {
+  if (e.rt === 0xff) return ['bus reset', 'suspend', 'resume'][e.rq] || 'event ' + e.rq;
+  const type = (e.rt >> 5) & 3, recip = RECIP[e.rt & 3] || 'recipient ' + (e.rt & 31);
+  const vh = e.value >> 8, vl = e.value & 0xff;
+  if (type === 0) {
+    const name = STD[e.rq] || 'standard request ' + e.rq;
+    if (e.rq === 6) {
+      let d = DESC[vh] || 'type 0x' + hex(vh, 2);
+      if (vh === 3) d += vl === 0 ? ' 0 (languages)' : vl === 0xee ? ' 0xEE (Microsoft OS 1.0)' : ' ' + vl;
+      if (vh === 0x22 || vh === 0x21) d += ', interface ' + e.index;
+      return 'GET_DESCRIPTOR ' + d + ', ' + e.length + ' bytes';
+    }
+    if (e.rq === 5) return 'SET_ADDRESS ' + e.value;
+    if (e.rq === 9) return 'SET_CONFIGURATION ' + e.value;
+    if (e.rq === 11) return 'SET_INTERFACE ' + e.index + ' alt ' + e.value;
+    return name + ' (' + recip + ')';
+  }
+  if (type === 1 && (e.rt & 3) === 1) {
+    const name = HIDREQ[e.rq] || 'class request ' + e.rq;
+    let extra = '';
+    if (e.rq === 10) extra = ', idle ' + (vh * 4) + ' ms';
+    if (e.rq === 11) extra = vl ? ', report protocol' : ', boot protocol';
+    if (e.rq === 9 || e.rq === 1) extra = ', report ' + vl + (vh === 2 ? ' (output, e.g. Caps Lock lights)' : '');
+    return 'HID ' + name + ', interface ' + e.index + extra;
+  }
+  if (type === 2 && e.rt === 0xc0 && e.rq === 0x20 && e.index === 7) return 'Microsoft OS 2.0 descriptor set (Windows), ' + e.length + ' bytes';
+  if (type === 2 && e.index === 4) return 'Microsoft OS 1.0 compatible ID request';
+  return ['standard', 'class', 'vendor', 'reserved'][type] + ' request 0x' + hex(e.rq, 2) + ' (' + recip + ')';
+}
+
+function showLog(fw, total, entries) {
+  const lines = [];
+  if (fw !== null) lines.push('Firmware ' + fw + ', ' + total + ' entries recorded' +
+    (total > entries.length ? ' (first ' + entries.length + ' kept)' : '') + '.');
+  lines.push('');
+  lines.push(' #  dir rt rq value index len  meaning');
+  entries.forEach((e, n) => {
+    const dir = e.rt === 0xff ? '   ' : (e.rt & 0x80 ? 'in ' : 'out');
+    lines.push(String(n + 1).padStart(2) + '  ' + dir + ' ' + hex(e.rt, 2) + ' ' + hex(e.rq, 2) + ' ' + hex(e.value, 4) + '  ' +
+      hex(e.index, 4) + '  ' + String(e.length).padStart(4) + '  ' + describe(e));
+  });
+  $('logout').textContent = lines.join('\n');
+  $('logout').hidden = false;
+  $('logcopy').hidden = false;
+}
+
+$('logread').onclick = () => run(async () => {
+  const entries = [];
+  const head = await ctrlIn(REQ.LOG, 64);          // entry 0 onwards; bytes 0, 1 = total, kept max
+  const total = head[0], n = Math.min(head[0], head[1]);
+  for (let start = 0; start < n; ) {
+    const res = await dev.controlTransferIn({ requestType: 'vendor', recipient: 'interface', request: REQ.LOG, value: start, index: 0 }, 64);
+    if (res.status !== 'ok') throw new Error('reading the log: ' + res.status);
+    const b = new Uint8Array(res.data.buffer);
+    let got = 0;
+    for (let o = 2; o + 8 <= b.length && start < n; o += 8, start++, got++) {
+      entries.push({ rt: b[o], rq: b[o + 1], value: b[o + 2] | b[o + 3] << 8, index: b[o + 4] | b[o + 5] << 8, length: b[o + 6] | b[o + 7] << 8 });
+    }
+    if (!got) break;
+  }
+  showLog(info.fw, total, entries);
+  say('Log read: ' + entries.length + ' entries.');
+});
+
+$('logdecode').onclick = () => {
+  const rows = $('logpaste').value.trim().split(/\r?\n/).map(l => l.trim()).filter(l => l);
+  if (!rows.length) return;
+  const head = rows[0].split(/\s+/);
+  let fw = null, total = 0, body = rows;
+  if (head.length === 2) { fw = parseInt(head[0], 16); total = parseInt(head[1], 16); body = rows.slice(1); }
+  const entries = [];
+  for (const l of body) {
+    const f = l.split(/\s+/).map(x => parseInt(x, 16));
+    if (f.length !== 5 || f.some(isNaN)) { $('logout').textContent = 'Could not read this line: ' + l; $('logout').hidden = false; return; }
+    entries.push({ rt: f[0], rq: f[1], value: f[2], index: f[3], length: f[4] });
+  }
+  showLog(fw, total || entries.length, entries);
+};
+
+$('logcopy').onclick = () => navigator.clipboard.writeText($('logout').textContent).then(() => say('Log copied.'));
 
 // ---- Firmware update ---------------------------------------------------------------
 
