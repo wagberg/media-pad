@@ -57,6 +57,9 @@ on the settings page. With detection on, the pad works around the gaps (below).
 | Linux (CachyOS) | toggles | does nothing | toggles |
 | macOS | not tested | not tested | not tested |
 
+iOS (iPhone) was not tested code by code, but sets the pad up exactly like iPadOS and
+the keys worked the same with detection on.
+
 So separate Play and Pause keys only behave as such on Android and iPadOS. On
 Windows and Linux every key that does anything toggles.
 
@@ -69,7 +72,7 @@ log"):
 | System | Sign | LED colour |
 |---|---|---|
 | Windows | asks for Microsoft's OS 2.0 descriptors, or the configuration with 255 bytes | blue |
-| Apple | asks for only 8 bytes of the device descriptor, or sends HID SET_PROTOCOL (seen on iPadOS; macOS not logged yet) | white |
+| Apple | asks for only 8 bytes of the device descriptor, or sends HID SET_PROTOCOL (seen on iPadOS and iOS, which set the pad up identically; macOS not logged yet) | white |
 | Android | reads the name strings a second time, asking for 254 bytes | green |
 | Linux | resets the bus after the first device descriptor read, and no Android sign within 3 s | yellow |
 
@@ -80,7 +83,7 @@ It then sends the play/pause actions so that they work on that system:
 | Play | Play | Play | Play (toggles) | Play (toggles) |
 | Pause | Pause | Pause | Pause (toggles) | **toggle**, since Pause does nothing |
 | Play/Pause toggle | **Play or Pause, remembered**, since the toggle does nothing | toggle | toggle | toggle |
-| Stop | Stop | **Pause**, since iPadOS ignores Stop | Stop | Stop |
+| Stop | Stop | **Pause**, since iPadOS ignores Stop (not tested on iOS) | Stop | Stop |
 
 So "Play/Pause toggle" is the action for one key on every system, and the Pause key
 does something on Linux. Separate Play and Pause still only work on Android and

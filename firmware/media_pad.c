@@ -458,7 +458,7 @@ static void log_type(void) {
 //   Windows: asks for the Microsoft OS 2.0 descriptor set, or the configuration
 //            descriptor with 255 bytes straight away.
 //   Apple:   asks for the first 8 bytes of the device descriptor, or sends HID
-//            SET_PROTOCOL (iPadOS; macOS not logged yet).
+//            SET_PROTOCOL (iPadOS and iOS, identical logs; macOS not logged yet).
 //   Android: after the kernel, Android itself reads the strings, asking for the
 //            language list with 254 bytes.
 //   Linux:   reads 64 bytes of the device descriptor, then resets the bus before
