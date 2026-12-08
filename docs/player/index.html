@@ -1,0 +1,484 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Media pad player test</title>
+<style>
+  :root {
+    --bg: #f6f5f2; --card: #ffffff; --ink: #1d1d1b; --muted: #6b6a66; --line: #e3e1dc;
+    --accent: #2f6f4f; --accent-ink: #ffffff; --warn: #a23b2a; --chip: #eef3ef;
+  }
+  @media (prefers-color-scheme: dark) {
+    :root {
+      --bg: #161615; --card: #201f1d; --ink: #ecebe7; --muted: #a09e98; --line: #34332f;
+      --accent: #6fbf94; --accent-ink: #10221a; --warn: #e07a66; --chip: #24302a;
+    }
+  }
+  * { box-sizing: border-box; }
+  body { margin: 0; background: var(--bg); color: var(--ink);
+    font: 16px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+  main { max-width: 860px; margin: 0 auto; padding: 24px 16px 48px; }
+  a { color: var(--accent); }
+  h1 { font-size: 1.5rem; margin: 0 0 4px; }
+  h2 { font-size: 1.05rem; margin: 0 0 12px; }
+  p.lead { margin: 0 0 20px; color: var(--muted); }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 16px; margin-bottom: 16px; }
+  button { font: inherit; border: 1px solid var(--line); background: var(--card); color: var(--ink);
+    border-radius: 8px; padding: 8px 14px; cursor: pointer; min-height: 44px; }
+  button.primary { background: var(--accent); color: var(--accent-ink); border-color: var(--accent); font-weight: 600; }
+  button:disabled { opacity: .5; cursor: default; }
+  .row { display: flex; gap: 8px; flex-wrap: wrap; align-items: center; }
+  .chip { background: var(--chip); border-radius: 999px; padding: 4px 12px; font-size: .9rem; }
+  input[type=text], textarea { font: inherit; width: 100%; padding: 8px; border: 1px solid var(--line);
+    border-radius: 8px; background: var(--bg); color: var(--ink); }
+  textarea { font-family: ui-monospace, monospace; font-size: .85rem; min-height: 120px; }
+  code, .mono { font-family: ui-monospace, monospace; font-size: .85rem; }
+  label { display: block; margin: 8px 0 4px; color: var(--muted); font-size: .9rem; }
+  label.inline { display: inline-flex; gap: 6px; align-items: center; margin: 0; color: var(--ink); }
+  #now { font-size: 1.15rem; font-weight: 600; min-height: 1.6em; }
+  .big { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; margin-top: 12px; }
+  .big button { min-height: 64px; font-size: 1.05rem; }
+  #log { font-family: ui-monospace, monospace; font-size: .8rem; max-height: 340px; overflow: auto;
+    white-space: pre-wrap; background: var(--bg); border: 1px solid var(--line); border-radius: 8px; padding: 8px; }
+  .key { color: var(--accent); font-weight: 600; }
+  .err { color: var(--warn); }
+  ol.clips { padding-left: 20px; margin: 8px 0 0; }
+  ol.clips li.cur { font-weight: 600; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Media pad player test</h1>
+  <p class="lead">Plays clips through the Spotify Web Playback SDK and shows which keys from the pad reach this page.
+    Needs Spotify Premium and Chrome.</p>
+
+  <section class="card" id="setup">
+    <h2>1. Spotify app</h2>
+    <p>Create an app at <a href="https://developer.spotify.com/dashboard" target="_blank" rel="noopener">developer.spotify.com/dashboard</a>
+      with the Web API and Web Playback SDK, and add this exact redirect URI:</p>
+    <p><code id="redirect"></code></p>
+    <label for="clientId">Client ID</label>
+    <input type="text" id="clientId" autocomplete="off" spellcheck="false">
+    <div class="row" style="margin-top:12px">
+      <button class="primary" id="login">Log in with Spotify</button>
+      <button id="logout">Log out</button>
+      <span class="chip" id="authState">Not logged in</span>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>2. Player</h2>
+    <div class="row">
+      <button class="primary" id="connect" disabled>Start player</button>
+      <label class="inline"><input type="checkbox" id="keeper" checked> Keep media session on this page (silent audio)</label>
+      <label class="inline"><input type="checkbox" id="sdkSession"> Let the SDK handle media keys</label>
+      <label class="inline"><input type="checkbox" id="autoArm" checked> After Pause, arm the next clip</label>
+      <label class="inline"><input type="checkbox" id="reclaim"> Restart silent audio after Spotify starts (Firefox: makes Spotify stutter)</label>
+    </div>
+    <div class="row" style="margin-top:8px">
+      <span class="chip" id="devState">Player not started</span>
+      <span class="chip" id="armState">Nothing armed</span>
+      <span class="chip" id="volState">Volume -</span>
+    </div>
+    <p id="now"></p>
+    <div class="big">
+      <button id="bPlay">Play</button>
+      <button id="bPause">Pause</button>
+      <button id="bNext">Next</button>
+      <button id="bPrev">Previous</button>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>3. Clips</h2>
+    <p>One per line: <code>spotify:track:ID cue_seconds [label]</code>. Next plays the next clip from its cue point.
+      Pause pauses and (if ticked above) arms the next clip: loaded muted and paused at its cue, so the
+      following Play only has to resume. Previous restarts the current clip at its cue.</p>
+    <textarea id="clips" spellcheck="false"></textarea>
+    <ol class="clips" id="clipList"></ol>
+  </section>
+
+  <section class="card">
+    <h2>4. Log</h2>
+    <p>Every key event, media session action and player state change, with the time since the key press.</p>
+    <div class="row" style="margin-bottom:8px"><button id="clearLog">Clear</button><button id="copyLog">Copy</button></div>
+    <div id="log"></div>
+  </section>
+</main>
+
+<script>
+'use strict';
+const $ = id => document.getElementById(id);
+const REDIRECT = location.origin + location.pathname;
+const SCOPES = 'streaming user-read-email user-read-private user-read-playback-state user-modify-playback-state';
+const DEFAULT_CLIPS = [
+  'spotify:track:7lnL3hpvNaM64chMc3S915 30',
+  'spotify:track:3LoJOJTLox4K9Wlcr68uBJ 30',
+  'spotify:track:5AEs83CYoPApEjYEJGbTuJ 30',
+  'spotify:track:6Y7156AflLkwuj0VXfyfkH 30',
+].join('\n');
+
+// --- log -------------------------------------------------------------------
+let lastKey = null;  // {name, t}
+function log(msg, cls) {
+  const t = performance.now();
+  const since = lastKey ? ` (+${Math.round(t - lastKey.t)} ms after ${lastKey.name})` : '';
+  const line = document.createElement('div');
+  if (cls) line.className = cls;
+  line.textContent = `${new Date().toLocaleTimeString()} ${msg}${since}`;
+  $('log').prepend(line);
+}
+function keyEvent(name) {
+  lastKey = null;
+  log(`KEY ${name}`, 'key');
+  lastKey = {name, t: performance.now()};
+}
+$('clearLog').onclick = () => { $('log').textContent = ''; };
+$('copyLog').onclick = () => navigator.clipboard.writeText(
+  [...$('log').children].reverse().map(d => d.textContent).join('\n'));
+
+// --- auth (PKCE) -------------------------------------------------------------
+$('redirect').textContent = REDIRECT;
+$('clientId').value = localStorage.getItem('clientId') || '';
+$('clientId').onchange = () => localStorage.setItem('clientId', $('clientId').value.trim());
+
+const b64url = buf => btoa(String.fromCharCode(...new Uint8Array(buf)))
+  .replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+
+$('login').onclick = async () => {
+  const clientId = $('clientId').value.trim();
+  if (!clientId) { log('Enter the Client ID first', 'err'); return; }
+  localStorage.setItem('clientId', clientId);
+  const verifier = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const challenge = b64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+  sessionStorage.setItem('verifier', verifier);
+  const q = new URLSearchParams({client_id: clientId, response_type: 'code', redirect_uri: REDIRECT,
+    code_challenge_method: 'S256', code_challenge: challenge, scope: SCOPES});
+  location.href = 'https://accounts.spotify.com/authorize?' + q;
+};
+$('logout').onclick = () => { localStorage.removeItem('tok'); location.href = REDIRECT; };
+
+async function tokenRequest(params) {
+  const r = await fetch('https://accounts.spotify.com/api/token', {method: 'POST',
+    headers: {'Content-Type': 'application/x-www-form-urlencoded'},
+    body: new URLSearchParams({client_id: localStorage.getItem('clientId'), ...params})});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error_description || j.error || r.status);
+  const old = JSON.parse(localStorage.getItem('tok') || '{}');
+  const tok = {access: j.access_token, refresh: j.refresh_token || old.refresh, exp: Date.now() + j.expires_in * 1000};
+  localStorage.setItem('tok', JSON.stringify(tok));
+  return tok;
+}
+async function accessToken() {
+  let tok = JSON.parse(localStorage.getItem('tok') || 'null');
+  if (!tok) throw new Error('not logged in');
+  if (Date.now() > tok.exp - 60000) tok = await tokenRequest({grant_type: 'refresh_token', refresh_token: tok.refresh});
+  return tok.access;
+}
+async function handleRedirect() {
+  const q = new URLSearchParams(location.search);
+  if (q.get('error')) log('Login failed: ' + q.get('error'), 'err');
+  if (q.get('code')) {
+    try {
+      await tokenRequest({grant_type: 'authorization_code', code: q.get('code'), redirect_uri: REDIRECT,
+        code_verifier: sessionStorage.getItem('verifier')});
+      log('Logged in');
+    } catch (e) { log('Token exchange failed: ' + e.message, 'err'); }
+    history.replaceState(null, '', REDIRECT);
+  }
+  if (localStorage.getItem('tok')) {
+    try {
+      const me = await api('GET', '/me');
+      $('authState').textContent = me.display_name || me.id;
+      // /me may leave out "product" for apps in development mode
+      if (me.product && me.product !== 'premium') log('The Web Playback SDK needs Premium', 'err');
+      $('connect').disabled = false;
+    } catch (e) { $('authState').textContent = 'Login expired'; log(e.message, 'err'); }
+  }
+}
+
+async function api(method, path, body) {
+  const r = await fetch('https://api.spotify.com/v1' + path, {method,
+    headers: {Authorization: 'Bearer ' + await accessToken(), 'Content-Type': 'application/json'},
+    body: body ? JSON.stringify(body) : undefined});
+  if (r.status === 204) return null;
+  const text = await r.text();
+  const j = text ? JSON.parse(text) : null;
+  if (!r.ok) throw new Error(`${method} ${path}: ${r.status} ${j?.error?.message || ''}`);
+  return j;
+}
+
+// --- clips -------------------------------------------------------------------
+$('clips').value = localStorage.getItem('clips') || DEFAULT_CLIPS;
+let clips = [], cur = -1, armed = -1;
+function parseClips() {
+  localStorage.setItem('clips', $('clips').value);
+  clips = $('clips').value.split('\n').map(l => l.trim()).filter(Boolean).map(l => {
+    const [uri, cue, ...rest] = l.split(/\s+/);
+    return {uri, cueMs: Math.round(parseFloat(cue || '0') * 1000), label: rest.join(' ')};
+  });
+  renderClips();
+}
+function renderClips() {
+  $('clipList').replaceChildren(...clips.map((c, i) => {
+    const li = document.createElement('li');
+    li.textContent = `${c.label || c.uri} @ ${c.cueMs / 1000} s${i === armed ? '  (armed)' : ''}`;
+    if (i === cur) li.className = 'cur';
+    return li;
+  }));
+  $('armState').textContent = armed >= 0 ? `Armed: clip ${armed + 1}` : 'Nothing armed';
+}
+$('clips').onchange = parseClips;
+parseClips();
+
+// --- player ------------------------------------------------------------------
+let player = null, deviceId = null, state = null, volume = 0.8;
+const waiters = [];
+function waitState(pred, ms = 8000) {
+  if (state && pred(state)) return Promise.resolve(state);
+  return new Promise((res, rej) => {
+    const w = {pred, res};
+    waiters.push(w);
+    setTimeout(() => { const i = waiters.indexOf(w); if (i >= 0) { waiters.splice(i, 1); rej(new Error('timeout')); } }, ms);
+  });
+}
+// Browsers send media keys to the media that started playing most recently. Spotify's own
+// audio element (inside the SDK's iframe) takes them over each time it starts, so restart
+// the silent keeper right after that to take the keys back.
+let reclaimTimer = null;
+// Off by default: Firefox pauses Spotify's element when the keeper restarts.
+function reclaimSession() {
+  if (!keeperEl || !$('reclaim').checked) return;
+  clearTimeout(reclaimTimer);
+  reclaimTimer = setTimeout(() => {
+    keeperEl.pause();
+    keeperEl.play().then(() => log('media session reclaimed'), e => log('reclaim failed: ' + e.message, 'err'));
+  }, 400);
+}
+
+function onState(s) {
+  const wasPaused = !state || state.paused;
+  state = s;
+  if (s && !s.paused && wasPaused) reclaimSession();
+  if (s && 'mediaSession' in navigator) navigator.mediaSession.playbackState = s.paused ? 'paused' : 'playing';
+  if (!s) { $('now').textContent = ''; return; }
+  const t = s.track_window.current_track;
+  $('now').textContent = `${s.paused ? 'Paused' : 'Playing'}: ${t?.name || '-'} — ${t?.artists?.map(a => a.name).join(', ') || ''} at ${(s.position / 1000).toFixed(1)} s`;
+  log(`state ${s.paused ? 'paused' : 'playing'}${s.loading ? ' (loading)' : ''} ${t?.uri || ''} pos ${s.position} ms`);
+  for (const w of [...waiters]) if (w.pred(s)) { waiters.splice(waiters.indexOf(w), 1); w.res(s); }
+}
+
+window.onSpotifyWebPlaybackSDKReady = () => log('SDK loaded');
+function loadSdk() {
+  return new Promise(res => {
+    if (window.Spotify) return res();
+    window.onSpotifyWebPlaybackSDKReady = () => { log('SDK loaded'); res(); };
+    const s = document.createElement('script');
+    s.src = 'https://sdk.scdn.co/spotify-player.js';
+    document.head.appendChild(s);
+  });
+}
+
+// The SDK plays DRM-protected audio, so the browser must support Widevine.
+async function hasWidevine() {
+  try {
+    await navigator.requestMediaKeySystemAccess('com.widevine.alpha', [{initDataTypes: ['cenc'],
+      audioCapabilities: [{contentType: 'audio/mp4; codecs="mp4a.40.2"'}]}]);
+    return true;
+  } catch { return false; }
+}
+
+window.addEventListener('error', e => log(`page error: ${e.message}`, 'err'));
+window.addEventListener('unhandledrejection', e => log(`unhandled: ${e.reason?.message || e.reason}`, 'err'));
+
+$('connect').onclick = () => startPlayer().catch(e => { log(`start failed: ${e.message}`, 'err'); $('connect').disabled = false; });
+
+async function startPlayer() {
+  $('connect').disabled = true;
+  startKeeper();  // audio must start inside the tap, before any await
+  if (!await hasWidevine()) {
+    log('This browser has no Widevine DRM, so Spotify cannot play here. Use Chrome, Edge or Firefox.', 'err');
+    $('connect').disabled = false;
+    return;
+  }
+  log('Widevine available');
+  await loadSdk();
+  log('creating player');
+  player = new Spotify.Player({
+    name: 'Media pad test',
+    getOAuthToken: cb => { log('SDK asked for a token'); accessToken().then(cb, e => log('token: ' + e.message, 'err')); },
+    volume,
+    enableMediaSession: $('sdkSession').checked,
+  });
+  Promise.resolve(player.activateElement()).then(() => log('audio element activated'),
+    e => log('activateElement: ' + e.message, 'err'));
+  player.addListener('ready', ({device_id}) => {
+    deviceId = device_id;
+    $('devState').textContent = 'Player ready';
+    log('Player ready, device ' + device_id);
+  });
+  player.addListener('not_ready', () => { $('devState').textContent = 'Player offline'; log('Player offline', 'err'); });
+  player.addListener('player_state_changed', onState);
+  player.addListener('autoplay_failed', () => log('Autoplay blocked: tap Play once', 'err'));
+  for (const ev of ['initialization_error', 'authentication_error', 'account_error', 'playback_error'])
+    player.addListener(ev, ({message}) => log(`${ev}: ${message}`, 'err'));
+  log('calling connect()');
+  const ok = await player.connect();
+  log(ok ? 'connect() returned true, waiting for ready' : 'connect() returned false', ok ? '' : 'err');
+}
+
+async function setVol(v) {
+  volume = Math.min(1, Math.max(0, v));
+  await player.setVolume(volume);
+  $('volState').textContent = `Volume ${Math.round(volume * 100)}%`;
+}
+
+// Spotify may relink a track to another version: then current_track.uri differs and
+// linked_from.uri holds the one asked for.
+const isClip = (s, c) => [s.track_window.current_track?.uri, s.track_window.current_track?.linked_from?.uri].includes(c.uri);
+
+let gen = 0;  // bumped by Pause: a running arm() stops at its next step
+let arming = -1;  // clip being armed right now
+async function step(g, what, p) {
+  const r = await p.catch(e => { throw new Error(`${what}: ${e.message}`); });
+  if (g !== gen) throw new Error('cancelled');
+  return r;
+}
+
+// Start clip i at its cue point, audible. The Web API honours position_ms.
+async function playClip(i) {
+  const c = clips.at(i);
+  cur = i; armed = -1; renderClips();
+  await api('PUT', `/me/player/play?device_id=${deviceId}`, {uris: [c.uri], position_ms: c.cueMs});
+}
+
+// Load clip i muted and pause it at its cue point. Afterwards "play" only needs resume().
+async function arm(i) {
+  const c = clips.at(i), g = gen, t0 = performance.now();
+  arming = i;
+  try {
+    await step(g, 'mute', player.setVolume(0));
+    await step(g, 'play', api('PUT', `/me/player/play?device_id=${deviceId}`, {uris: [c.uri], position_ms: c.cueMs}));
+    await step(g, 'wait for playing', waitState(s => !s.paused && !s.loading && isClip(s, c)));
+    await step(g, 'pause', player.pause());
+    await step(g, 'wait for paused', waitState(s => s.paused));
+    await step(g, 'seek', player.seek(c.cueMs));
+    armed = i; cur = i;
+    renderClips();
+    log(`armed clip ${i + 1} in ${Math.round(performance.now() - t0)} ms`);
+  } finally {
+    arming = -1;
+    await player.setVolume(volume);
+  }
+}
+
+// --- actions -------------------------------------------------------------------
+let busy = false;
+async function act(name) {
+  if (!player || !deviceId) { log('Start the player first', 'err'); return; }
+  if (name === 'pause') {  // always immediate, cancels whatever is running
+    gen++;
+    try { await player.pause(); await player.setVolume(volume); } catch (e) { log(`pause failed: ${e.message}`, 'err'); }
+    if ($('autoArm').checked) setTimeout(() => act('arm'), 300);
+    return;
+  }
+  if (busy && name === 'play' && arming >= 0) {  // Play while arming: drop the arm, play that clip directly
+    const target = arming;
+    gen++;
+    while (busy) await new Promise(r => setTimeout(r, 20));
+    busy = true;
+    try { await playClip(target); } catch (e) { log(`play failed: ${e.message}`, 'err'); }
+    busy = false;
+    return;
+  }
+  if (busy) { log(`ignored ${name}: busy`); return; }
+  busy = true;
+  try {
+    if (name === 'play') {
+      if (armed >= 0) { await player.resume(); armed = -1; renderClips(); }
+      else if (state && state.paused && cur >= 0) await player.resume();
+      else await playClip(Math.max(cur, 0));
+    } else if (name === 'arm') {
+      await arm((cur + 1) % clips.length);
+    } else if (name === 'next') {
+      await playClip((cur + 1) % clips.length);
+    } else if (name === 'prev') {
+      await player.seek(clips.at(Math.max(cur, 0)).cueMs);
+      await player.resume();
+    } else if (name === 'volup') await setVol(volume + 0.05);
+    else if (name === 'voldown') await setVol(volume - 0.05);
+    else if (name === 'mute') await setVol(volume > 0 ? 0 : 0.8);
+  } catch (e) { log(`${name} failed: ${e.message}`, 'err'); }
+  busy = false;
+}
+$('bPlay').onclick = () => { keyEvent('button Play'); act('play'); };
+$('bPause').onclick = () => { keyEvent('button Pause'); act('pause'); };
+$('bNext').onclick = () => { keyEvent('button Next'); act('next'); };
+$('bPrev').onclick = () => { keyEvent('button Previous'); act('prev'); };
+
+// Keys as DOM events (desktop Chrome delivers media keys this way when the page has focus).
+const KEYMAP = {MediaPlay: 'play', MediaPause: 'pause', MediaPlayPause: null, MediaStop: 'pause',
+  MediaTrackNext: 'next', MediaTrackPrevious: 'prev', AudioVolumeUp: 'volup', AudioVolumeDown: 'voldown',
+  AudioVolumeMute: 'mute'};
+document.addEventListener('keydown', e => {
+  keyEvent(`keydown key=${e.key} code=${e.code} keyCode=${e.keyCode}`);
+  if (e.key in KEYMAP) {
+    e.preventDefault();
+    const a = KEYMAP[e.key] ?? (state && !state.paused ? 'pause' : 'play');
+    act(a);
+  }
+});
+
+// Keys as Media Session actions (Android sends media keys to the active media session).
+function claimMediaSession() {
+  if (!('mediaSession' in navigator) || $('sdkSession').checked) return;
+  const map = {play: 'play', pause: 'pause', stop: 'pause', nexttrack: 'next', previoustrack: 'prev'};
+  for (const [action, a] of Object.entries(map)) {
+    try {
+      navigator.mediaSession.setActionHandler(action, () => { keyEvent(`mediaSession ${action}`); act(a); });
+    } catch { log(`mediaSession action ${action} not supported`); }
+  }
+  navigator.mediaSession.metadata = new MediaMetadata({title: 'Media pad test', artist: 'Game music'});
+  log('Media session handlers set');
+}
+
+// A looping silent <audio> in this page makes Chrome treat the page as playing media,
+// so the media session (and the hardware keys) belong to this page.
+let keeperEl = null;
+function silentWav(seconds) {
+  const rate = 8000, n = rate * seconds, buf = new ArrayBuffer(44 + n * 2), v = new DataView(buf);
+  const str = (o, s) => [...s].forEach((c, i) => v.setUint8(o + i, c.charCodeAt(0)));
+  str(0, 'RIFF'); v.setUint32(4, 36 + n * 2, true); str(8, 'WAVEfmt ');
+  v.setUint32(16, 16, true); v.setUint16(20, 1, true); v.setUint16(22, 1, true);
+  v.setUint32(24, rate, true); v.setUint32(28, rate * 2, true); v.setUint16(32, 2, true); v.setUint16(34, 16, true);
+  str(36, 'data'); v.setUint32(40, n * 2, true);
+  for (let i = 0; i < n; i++) v.setInt16(44 + i * 2, (i % 2) ? 1 : -1, true);  // inaudible, not digital zero
+  return URL.createObjectURL(new Blob([buf], {type: 'audio/wav'}));
+}
+function startKeeper() {
+  claimMediaSession();
+  if (!$('keeper').checked) return;
+  keeperEl = new Audio(silentWav(10));
+  keeperEl.loop = true;
+  keeperEl.play().then(() => log('Silent audio keeper playing'), e => log('Keeper failed: ' + e.message, 'err'));
+}
+$('keeper').onchange = () => {
+  if ($('keeper').checked && player && !keeperEl) startKeeper();
+  if (!$('keeper').checked && keeperEl) { keeperEl.pause(); keeperEl = null; log('Keeper stopped'); }
+};
+
+// Keep the screen on while testing.
+async function wakeLock() {
+  try { await navigator.wakeLock.request('screen'); log('Screen wake lock on'); }
+  catch (e) { log('Wake lock: ' + e.message); }
+}
+document.addEventListener('visibilitychange', () => { log('page ' + document.visibilityState); if (document.visibilityState === 'visible') wakeLock(); });
+
+handleRedirect();
+wakeLock();
+const VERSION = 6;  // bump on every change, to spot a cached page in the log
+log(`Page version ${VERSION} loaded. Redirect URI: ${REDIRECT}`);
+</script>
+</body>
+</html>
