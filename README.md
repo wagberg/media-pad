@@ -33,8 +33,13 @@ last did.
 
 The point of separate Play and Pause keys is that pressing Play never pauses and the
 other way around. Getting a real "pause" through to Android needs a trick: the pad
-reports the USB ID of a Logitech receiver (`046D:C532`). **This is not a Logitech
-product and is not made or endorsed by Logitech**; the pad names itself "MediaPad".
+reports the USB ID `046D:C532`, which Android knows as the Logitech Revue keyboard
+(Google TV, connected through a Logitech receiver). **This is not a Logitech product
+and is not made or endorsed by Logitech**; the pad names itself "MediaPad".
+
+Only Android treats the keys differently because of this ID. On Linux the ID only
+decides which driver picks up the pad (see "Why the USB interfaces look odd"); Windows
+and iPadOS are not known to handle media keys differently per ID.
 
 #### What each action does, per system (tested)
 
@@ -82,11 +87,31 @@ The catch is `KEY_PAUSE`: Linux uses the same key code for the keyboard's Pause/
 key. What happens next depends on the system:
 
 - **Android** turns kernel keys into Android key codes with a key layout file, chosen by
-  the device's USB vendor and product ID. The default, `Generic.kl`, maps `KEY_PAUSE` to
-  `BREAK`, so Pause does nothing. Android also ships `Vendor_046d_Product_c532.kl` for
-  a Logitech receiver, which maps `KEY_PAUSE` to `MEDIA_PAUSE`. That is why the pad uses
-  that ID. `KEY_PLAY` becomes `MEDIA_PLAY` in both layouts. The Logitech layout has no
-  entry for `KEY_PLAYPAUSE`, so the Play/Pause toggle does nothing on Android.
+  the device's USB vendor and product ID. It uses exactly one file per device: a file
+  for the device's ID if there is one, otherwise `Generic.kl`. The files are not
+  combined (Android's docs do not say so, but the missing Play/Pause below shows it).
+
+  | Kernel key | `Generic.kl` (any other ID) | `Vendor_046d_Product_c532.kl` (this pad) |
+  |---|---|---|
+  | `KEY_PLAY` (207) | `MEDIA_PLAY` | `MEDIA_PLAY` |
+  | `KEY_PAUSE` (119) | `BREAK` | `MEDIA_PAUSE` |
+  | `KEY_PLAYPAUSE` (164) | `MEDIA_PLAY_PAUSE` | missing, so the key is dropped |
+
+  So with this ID Pause works and the Play/Pause toggle does not; with an ID that has
+  no layout file of its own it is the other way around.
+
+  `Generic.kl` does have a `MEDIA_PAUSE`, on key 201 (`KEY_PAUSECD`), but a USB or
+  Bluetooth keyboard cannot send it: Linux's HID driver never produces key 201. It is
+  used for Bluetooth headphone buttons (Android's `AVRCP.kl`), HDMI-CEC remotes and an
+  infrared remote.
+
+  No layout file allows all three. All 177 files in Android
+  ([`frameworks/base/data/keyboards`](https://android.googlesource.com/platform/frameworks/base/+/refs/heads/main/data/keyboards/))
+  were checked, and the 191 on a Samsung Galaxy Tab (Android 16; Samsung adds 14,
+  mostly game controllers and Samsung and Logitech devices). `c532` is the only one
+  that turns a keyboard's Pause into `MEDIA_PAUSE`, and it lacks Play/Pause. Phone
+  makers can add their own files, so other devices could differ.
+
 - **Linux desktops** treat `KEY_PLAY` like play/pause and see `KEY_PAUSE` as the
   Pause/Break key, so it does not reach the music player.
 - **Windows** treats all three as play/pause.
