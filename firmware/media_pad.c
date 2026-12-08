@@ -19,7 +19,8 @@
 //   Android: "Play/Pause toggle" sends Play or Pause from the remembered state (the
 //            plain toggle 0xCD does not reach Android with this USB ID).
 //   Linux:   Pause sends the toggle 0xCD (Linux sees 0xB1 as the Pause/Break key).
-//   Apple, Windows, not detected: sent as chosen.
+//   Apple:   Stop sends Pause (iPadOS ignores Stop 0xB7).
+//   Windows, not detected: sent as chosen.
 // All keys blink twice in the system's colour once it is known: Android green, Apple
 // white, Windows blue, Linux yellow. The "System" setting can set it by hand or turn
 // this off.
@@ -88,7 +89,7 @@ static uint16_t millis(void) {
   return v;
 }
 
-#define FW_VERSION       8
+#define FW_VERSION       9
 #define PROTO_VERSION    1
 
 #define TICK_MS          5        // knob is polled every 1 ms within a tick
@@ -330,7 +331,8 @@ static void run_action(uint8_t act) {
     case ACT_PLAYPAUSE: media(CON_MEDIA_PLAYPAUSE); playing = !playing; break;
     case ACT_NEXT:      media(CON_MEDIA_NEXT); if(cfg.flags & FLAG_NEXT_PLAYS) playing = 1; break;
     case ACT_PREV:      media(CON_MEDIA_PREV);  break;
-    case ACT_STOP:      media(CON_MEDIA_STOP);  playing = 0; break;
+    case ACT_STOP:                                // iPadOS ignores Stop: pause instead
+      media(host == HOST_APPLE ? CON_MEDIA_PAUSE : CON_MEDIA_STOP); playing = 0; break;
     case ACT_MUTE:      media(CON_VOL_MUTE);    break;
     case ACT_VOLUP:     media(CON_VOL_UP);      break;
     case ACT_VOLDOWN:   media(CON_VOL_DOWN);    break;
