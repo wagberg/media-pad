@@ -29,19 +29,56 @@ last did.
 ### Separate Play and Pause, and the Logitech USB ID
 
 The point of separate Play and Pause keys is that pressing Play never pauses and the
-other way around. Android only treats the Pause key as "media pause" for some keyboards:
-it picks key layouts by USB ID. So this firmware reports the USB ID of a Logitech
-receiver (`046D:C532`), whose layout maps it correctly. **This is not a Logitech product
-and is not made or endorsed by Logitech**; the pad names itself "MediaPad".
+other way around. Getting a real "pause" through to Android needs a trick: the pad
+reports the USB ID of a Logitech receiver (`046D:C532`). **This is not a Logitech
+product and is not made or endorsed by Logitech**; the pad names itself "MediaPad".
 
-| System | Play | Pause |
+#### How a key press reaches the system
+
+The pad is a USB HID device that sends "consumer control" usages, the codes media
+keys use:
+
+| Action | HID usage | Linux / Android kernel key |
 |---|---|---|
-| Android | Play | Pause |
-| Linux desktop | toggles play/pause | ignored (seen as the keyboard's Pause/Break key) |
-| Windows, macOS | not tested | not tested |
+| Play | `0xB0` | `KEY_PLAY` |
+| Pause | `0xB1` | `KEY_PAUSE` |
+| Play/Pause toggle | `0xCD` | `KEY_PLAYPAUSE` |
+| Next, Previous | `0xB5`, `0xB6` | `KEY_NEXTSONG`, `KEY_PREVIOUSSONG` |
+| Stop | `0xB7` | `KEY_STOPCD` |
+| Mute, Volume up/down | `0xE2`, `0xE9`, `0xEA` | `KEY_MUTE`, `KEY_VOLUMEUP`, `KEY_VOLUMEDOWN` |
 
-On a Linux desktop you can map the keys to `playerctl play` / `playerctl pause`
-yourself. If Play/Pause as one key suits you better, set Key 1 to "Play/Pause toggle".
+The catch is `KEY_PAUSE`: Linux uses the same key code for the keyboard's Pause/Break
+key. What happens next depends on the system:
+
+- **Android** turns kernel keys into Android key codes with a key layout file, chosen by
+  the device's USB vendor and product ID. The default, `Generic.kl`, maps `KEY_PAUSE` to
+  `BREAK`, so Pause does nothing. Android also ships `Vendor_046d_Product_c532.kl` for
+  a Logitech receiver, which maps `KEY_PAUSE` to `MEDIA_PAUSE`. That is why the pad uses
+  that ID. `KEY_PLAY` becomes `MEDIA_PLAY` in both layouts.
+- **Linux desktops** (GNOME, KDE and others) treat `KEY_PLAY` like play/pause and see
+  `KEY_PAUSE` as the Pause/Break key, so it does not reach the music player.
+- **Windows and macOS** have not been tested with the media keys.
+
+| System | Play | Pause | Play/Pause toggle |
+|---|---|---|---|
+| Android | Play | Pause | probably nothing (see below) |
+| Linux desktop | toggles play/pause | ignored | toggles play/pause |
+| Windows, macOS | not tested | not tested | not tested |
+
+**One key for both:** on Android, set a key to "Play or Pause (remembered)" (the default
+for Key 1 in profile 2). The pad remembers whether its last key played or paused and
+sends Play or Pause. The plain "Play/Pause toggle" (`0xCD`) is not in the Logitech
+layout, so with this USB ID Android probably ignores it (seen with an earlier ESP32
+version of this remote; not tested with this pad). Even with other IDs, Android waits
+about 300 ms after it to see whether a double tap follows. On a Linux desktop the toggle
+works. You can also map the keys to `playerctl play` / `playerctl pause` yourself.
+
+#### Why the USB interfaces look odd
+
+On Linux the `hid-logitech-dj` driver claims devices with ID `046D:C532` and rejects a
+plain keyboard on interfaces 0 to 2, since a real receiver uses those for its own
+purposes. So the pad puts three empty interfaces first and the keyboard on interface 3.
+Interface 0 is the one the settings page talks to over WebUSB.
 
 ## Flashing
 
