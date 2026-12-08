@@ -145,9 +145,10 @@
       <summary>Before flashing</summary>
       <ul>
         <li><strong>A pad with its factory firmware:</strong> the factory firmware cannot be backed up
-          or restored, so this is a one-way step. To get the pad into bootloader mode, open it and
-          connect pin 12 (P3.6, USB D+) of the CH552G chip to 5 V (pin 15, VCC) through a 1 kΩ
-          resistor while plugging it in. (Some chips use pin 3 (P1.5) to GND instead.)</li>
+          or restored, so this is a one-way step. To get the pad into bootloader mode, open it and,
+          while plugging it in, either connect pin 12 (P3.6, USB D+) of the CH552G chip to 5 V
+          (pin 15, VCC) through a 1 kΩ resistor, or connect pin 3 (P1.5) to GND (pin 14). If one
+          does not work, try the other.</li>
         <li><strong>A pad on this firmware:</strong> "Update firmware" does it all. Or hold Key 1
           while plugging in, or hold Key 1 + Key 3 for 5 s (all lights turn white).</li>
         <li>In bootloader mode the pad shows up as USB <code>4348:55e0</code>.</li>
@@ -157,7 +158,7 @@
         <li><strong>Linux:</strong> install the udev rules from the
           <a href="https://github.com/wagberg/media-pad">repository</a> so the browser may use the pad.</li>
         <li>If flashing stops halfway, flash again: the bootloader is in read-only memory and
-          cannot be damaged. If the pad no longer starts, use the P3.6-to-5 V method above.</li>
+          cannot be damaged. If the pad no longer starts, open it and use one of the pin methods above.</li>
       </ul>
     </details>
   </section>

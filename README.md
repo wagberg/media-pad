@@ -54,7 +54,7 @@ the pad gets into it:
 | Pad runs | How to enter the bootloader |
 |---|---|
 | this firmware | "Update firmware" on the settings page, or hold Key 1 while plugging in, or hold Key 1 + Key 3 for 5 s (all lights go white) |
-| the factory firmware, or a broken flash | open the pad and connect pin 12 (P3.6, USB D+) of the CH552G to 5 V (pin 15, VCC) through a 1 kΩ resistor while plugging in. Some chips instead use pin 3 (P1.5) to GND (pin 14); on the tested pad only P3.6 worked. |
+| the factory firmware, or a broken flash | open the pad and, while plugging it in, either connect pin 12 (P3.6, USB D+) of the CH552G to 5 V (pin 15, VCC) through a 1 kΩ resistor, or connect pin 3 (P1.5) to GND (pin 14). If one does not work, try the other. |
 
 In bootloader mode the pad shows up as USB `4348:55e0`.
 
