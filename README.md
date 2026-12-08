@@ -33,6 +33,34 @@ other way around. Getting a real "pause" through to Android needs a trick: the p
 reports the USB ID of a Logitech receiver (`046D:C532`). **This is not a Logitech
 product and is not made or endorsed by Logitech**; the pad names itself "MediaPad".
 
+#### What each action does, per system (tested)
+
+| System | Play | Pause | Play/Pause toggle |
+|---|---|---|---|
+| Android | plays only | pauses only | does nothing |
+| iPadOS | plays only | pauses only | toggles, no delay |
+| Windows 11 | toggles | toggles | toggles |
+| Linux (CachyOS) | toggles | does nothing | toggles |
+| macOS | not tested | not tested | not tested |
+
+So separate Play and Pause keys only behave as such on Android and iPadOS. On
+Windows and Linux every key that does anything toggles.
+
+**Which action to use:**
+
+| System | Separate keys | One key for both |
+|---|---|---|
+| Android | Play + Pause (profile 1) | "Play or Pause (remembered)" (profile 2) |
+| iPadOS | Play + Pause (profile 1) | "Play/Pause toggle" |
+| Windows 11 | not possible | any of them |
+| Linux | not possible | Play or "Play/Pause toggle" |
+
+"Play or Pause (remembered)" sends Play or Pause depending on what the pad's own keys
+did last, so it can get out of step if you pause from the phone or tablet; one press
+on the Pause key puts it right again. On Linux it only half works (its Pause does
+nothing). On a Linux desktop you can map the keys to `playerctl play` /
+`playerctl pause` yourself to get separate keys.
+
 #### How a key press reaches the system
 
 The pad is a USB HID device that sends "consumer control" usages, the codes media
@@ -54,24 +82,12 @@ key. What happens next depends on the system:
   the device's USB vendor and product ID. The default, `Generic.kl`, maps `KEY_PAUSE` to
   `BREAK`, so Pause does nothing. Android also ships `Vendor_046d_Product_c532.kl` for
   a Logitech receiver, which maps `KEY_PAUSE` to `MEDIA_PAUSE`. That is why the pad uses
-  that ID. `KEY_PLAY` becomes `MEDIA_PLAY` in both layouts.
-- **Linux desktops** (GNOME, KDE and others) treat `KEY_PLAY` like play/pause and see
-  `KEY_PAUSE` as the Pause/Break key, so it does not reach the music player.
-- **Windows and macOS** have not been tested with the media keys.
-
-| System | Play | Pause | Play/Pause toggle |
-|---|---|---|---|
-| Android | Play | Pause | probably nothing (see below) |
-| Linux desktop | toggles play/pause | ignored | toggles play/pause |
-| Windows, macOS | not tested | not tested | not tested |
-
-**One key for both:** on Android, set a key to "Play or Pause (remembered)" (the default
-for Key 1 in profile 2). The pad remembers whether its last key played or paused and
-sends Play or Pause. The plain "Play/Pause toggle" (`0xCD`) is not in the Logitech
-layout, so with this USB ID Android probably ignores it (seen with an earlier ESP32
-version of this remote; not tested with this pad). Even with other IDs, Android waits
-about 300 ms after it to see whether a double tap follows. On a Linux desktop the toggle
-works. You can also map the keys to `playerctl play` / `playerctl pause` yourself.
+  that ID. `KEY_PLAY` becomes `MEDIA_PLAY` in both layouts. The Logitech layout has no
+  entry for `KEY_PLAYPAUSE`, so the Play/Pause toggle does nothing on Android.
+- **Linux desktops** treat `KEY_PLAY` like play/pause and see `KEY_PAUSE` as the
+  Pause/Break key, so it does not reach the music player.
+- **Windows** treats all three as play/pause.
+- **iPadOS** keeps Play, Pause and Play/Pause apart.
 
 #### Why the USB interfaces look odd
 

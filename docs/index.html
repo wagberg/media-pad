@@ -169,7 +169,7 @@ import { BOOTLOADER, flashFirmware } from './ch55x.js';
 
 const VID = 0x046d, PID = 0xc532;
 const REQ = { INFO: 1, GET: 2, SET: 3, SAVE: 4, DEFAULTS: 5, ACTION: 6, BOOT: 7, PLAYING: 8 };
-const ACTIONS = ['Nothing', 'Play', 'Pause', 'Play or Pause (remembered)', 'Play/Pause toggle (slow on Android)',
+const ACTIONS = ['Nothing', 'Play', 'Pause', 'Play or Pause (remembered)', 'Play/Pause toggle (not on Android)',
   'Next', 'Previous', 'Stop', 'Mute', 'Volume up', 'Volume down'];
 const SLOTS = [['Key 1', 0], ['Key 1 held', 1], ['Key 2', 2], ['Key 2 held', 3], ['Key 3', 4], ['Key 3 held', 5],
   ['Knob push', 6], ['Knob turn right', 7], ['Knob turn left', 8]];
