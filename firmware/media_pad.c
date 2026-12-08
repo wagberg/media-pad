@@ -6,16 +6,20 @@
 // Inputs: KEY1, KEY2, KEY3 (short and long press), knob push, knob turn right/left.
 // What each input does is set per profile (two profiles) in a settings block kept
 // in data flash, and can be read and changed over WebUSB (settings page, see
-// ../docs/). Defaults:
+// ../docs/). Default, both profiles the same:
 //
-//   Profile 1 "separate": KEY1 Play, KEY2 Pause, KEY3 Next / long: Previous,
-//                         knob push Mute, knob turn volume
-//   Profile 2 "single":   KEY1 Play-or-Pause by remembered state, rest the same
+//   KEY1 Play, KEY2 Pause, KEY3 Next / long: Previous, knob push Mute,
+//   knob turn volume
+//
+// For one Play/Pause key, set KEY1 to "Play or Pause (remembered)" on Android (the
+// plain toggle 0xCD does not reach Android with this USB ID) or to the plain toggle
+// elsewhere. The second profile is for other uses; it starts as a copy.
 //
 // A key with no long-press action fires on press (instant). A key with one fires
 // its short action on release, or the long action once held long enough.
 //
-// Hold the knob (default 3 s) to switch profile. The LEDs blink 1x / 2x.
+// Holding the knob switches profile when turned on in the settings (off by
+// default). The LEDs blink 1x / 2x.
 // LEDs: KEY1 glows while "playing", KEY2 while "paused" (guessed from own presses;
 // the tablet does not report it). Pressed keys flash.
 //
@@ -66,7 +70,7 @@ static uint16_t millis(void) {
   return v;
 }
 
-#define FW_VERSION       5
+#define FW_VERSION       6
 #define PROTO_VERSION    1
 
 #define TICK_MS          5        // knob is polled every 1 ms within a tick
@@ -127,10 +131,10 @@ typedef struct {
 __xdata settings_t cfg;
 
 static __code settings_t defaults = {
-  SETTINGS_MAGIC, SETTINGS_VERSION, 0, 60, 30, 8, 127, FLAG_NEXT_PLAYS,
+  SETTINGS_MAGIC, SETTINGS_VERSION, 0, 60, 0, 8, 127, FLAG_NEXT_PLAYS,   // knob-hold switch off
   {
-    { ACT_PLAY,   ACT_NONE, ACT_PAUSE, ACT_NONE, ACT_NEXT, ACT_PREV, ACT_MUTE, ACT_VOLUP, ACT_VOLDOWN },
-    { ACT_TOGGLE, ACT_NONE, ACT_PAUSE, ACT_NONE, ACT_NEXT, ACT_PREV, ACT_MUTE, ACT_VOLUP, ACT_VOLDOWN },
+    { ACT_PLAY, ACT_NONE, ACT_PAUSE, ACT_NONE, ACT_NEXT, ACT_PREV, ACT_MUTE, ACT_VOLUP, ACT_VOLDOWN },
+    { ACT_PLAY, ACT_NONE, ACT_PAUSE, ACT_NONE, ACT_NEXT, ACT_PREV, ACT_MUTE, ACT_VOLUP, ACT_VOLDOWN },
   },
   {
     {   0, 255,   0 },   // KEY1 Play:  green

@@ -10,16 +10,19 @@ volume on the knob, coloured key lights.
 
 ## What it does
 
-| Input | Profile 1 (default) | Profile 2 |
-|---|---|---|
-| Key 1 | Play | Play or Pause, by the remembered state |
-| Key 2 | Pause | Pause |
-| Key 3 | Next; held = Previous | same |
-| Knob | Volume; push = Mute | same |
+| Input | Default action |
+|---|---|
+| Key 1 | Play |
+| Key 2 | Pause |
+| Key 3 | Next; held = Previous |
+| Knob | Volume; push = Mute |
 
 - Every key (short and held), the knob push and both knob directions can be set to any
-  action on the settings page, per profile. Settings are kept on the pad.
-- Hold the knob 3 s to switch profile (the lights blink once or twice).
+  media action on the settings page. Settings are kept on the pad.
+- Want one key for Play and Pause? See "Which action to use" below.
+- There are two profiles, both the same by default; the second is for another use.
+  Holding the knob switches between them once that is turned on in the settings
+  (off by default).
 - Key 1 glows while the pad thinks music is playing, Key 2 while paused. Pressed keys
   flash. Each key has its own colour, set on the settings page.
 
@@ -50,10 +53,10 @@ Windows and Linux every key that does anything toggles.
 
 | System | Separate keys | One key for both |
 |---|---|---|
-| Android | Play + Pause (profile 1) | "Play or Pause (remembered)" (profile 2) |
-| iPadOS | Play + Pause (profile 1) | "Play/Pause toggle" |
-| Windows 11 | not possible | any of them |
-| Linux | not possible | Play or "Play/Pause toggle" |
+| Android | Play + Pause (default) | Key 1: "Play or Pause (remembered)" |
+| iPadOS | Play + Pause (default) | Key 1: "Play/Pause toggle" |
+| Windows 11 | not possible | Key 1: any of them |
+| Linux | not possible | Key 1: Play or "Play/Pause toggle" |
 
 "Play or Pause (remembered)" sends Play or Pause depending on what the pad's own keys
 did last, so it can get out of step if you pause from the phone or tablet; one press
