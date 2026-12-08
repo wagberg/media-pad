@@ -441,18 +441,18 @@ $('logread').onclick = () => run(async () => {
 });
 
 $('logdecode').onclick = () => {
-  const rows = $('logpaste').value.trim().split(/\r?\n/).map(l => l.trim()).filter(l => l);
-  if (!rows.length) return;
-  const head = rows[0].split(/\s+/);
-  let fw = null, total = 0, body = rows;
-  if (head.length === 2) { fw = parseInt(head[0], 16); total = parseInt(head[1], 16); body = rows.slice(1); }
-  const entries = [];
-  for (const l of body) {
-    const f = l.split(/\s+/).map(x => parseInt(x, 16));
-    if (f.length !== 5 || f.some(isNaN)) { $('logout').textContent = 'Could not read this line: ' + l; $('logout').hidden = false; return; }
-    entries.push({ rt: f[0], rq: f[1], value: f[2], index: f[3], length: f[4] });
-  }
-  showLog(fw, total || entries.length, entries);
+  // Text editors on tablets and phones drop or move line breaks and capitalise letters,
+  // so ignore line breaks and find the entries by their shape: "rt rq vvvv iiii llll".
+  const text = $('logpaste').value.toLowerCase().replace(/[\r\n]/g, '');
+  const head = text.match(/^\s*([0-9a-f]{2}) ?([0-9a-f]{2})(?![0-9a-f]* [0-9a-f]{4})/);
+  const rest = head ? text.slice(head[0].length) : text;
+  const entries = [...rest.matchAll(/([0-9a-f]{2}) ([0-9a-f]{2}) ([0-9a-f]{4}) ([0-9a-f]{4}) ([0-9a-f]{4})/g)]
+    .map(m => ({ rt: parseInt(m[1], 16), rq: parseInt(m[2], 16), value: parseInt(m[3], 16), index: parseInt(m[4], 16), length: parseInt(m[5], 16) }));
+  if (!entries.length) { $('logout').textContent = 'No log entries found in the pasted text.'; $('logout').hidden = false; return; }
+  const fw = head ? parseInt(head[1], 16) : null, total = head ? parseInt(head[2], 16) : entries.length;
+  showLog(fw, total, entries);
+  if (total !== entries.length && total <= 64)
+    $('logout').textContent = 'Note: the header says ' + total + ' entries, ' + entries.length + ' were found; some text may be missing.\n\n' + $('logout').textContent;
 };
 
 $('logcopy').onclick = () => navigator.clipboard.writeText($('logout').textContent).then(() => say('Log copied.'));
